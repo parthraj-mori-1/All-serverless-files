@@ -1,0 +1,8 @@
+pymupdf==1.18.19
+openpyxl
+pandas
+ujson
+langchain
+langchain_community
+langchain_aws
+numpy
