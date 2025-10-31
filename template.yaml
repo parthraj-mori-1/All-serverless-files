@@ -27,7 +27,7 @@ Resources:
                 - "s3:PutObject"
               Resource:
                 - "arn:aws:bedrock:*::foundation-model/*"
-                - "arn:aws:s3:::policy-typejson/*"
+                - "arn:aws:s3:::landmark-policy-data/*"
         - Statement:
             - Sid: "CognitoAccess"
               Effect: "Allow"
