@@ -1,81 +1,12 @@
 from utils.excel_utils import *
-import math
-import numpy as np
+from utils.policy_utils import *
+from utils.data_cleaning_utils import *
 import json
-from datetime import datetime
+
 
 response1 = s3_client.get_object(Bucket='landmark-policy-data', Key='json_format1.json')
 json_data1 = response1['Body'].read().decode('utf-8')
 data1 = json.loads(json_data1)
-DATE_FIELDS = {
-    "expiryDate",
-    "inceptionDate",
-    "issuanceDate",
-    "tpExpiryDate",
-    "tpInceptionDate",
-    "chequeDate"
-}
-
-
-def remove_nulls(d):
-    """Recursively replace None, NaN, or blank/NA-like values with empty strings while keeping keys."""
-    def is_null_like(x):
-        """Helper: detect null-like or blank values."""
-        if x is None:
-            return True
-        if isinstance(x, float) and math.isnan(x):
-            return True
-        if isinstance(x, np.generic) and np.isnan(x):
-            return True
-        if isinstance(x, str) and x.strip().lower() in ["", "na", "n/a", "null"]:
-            return True
-        return False
-
-    if isinstance(d, dict):
-        return {
-            k: remove_nulls(v) if not is_null_like(v) else ""
-            for k, v in d.items()
-        }
-    elif isinstance(d, list):
-        return [
-            remove_nulls(i) if not is_null_like(i) else ""
-            for i in d
-        ]
-    else:
-        return "" if is_null_like(d) else d
-    
-def format_date_fields(d):
-    """Recursively normalize only known date fields into dd-MMM-yyyy format."""
-    def try_format_date(value):
-        if not isinstance(value, str):
-            return value
-        value = value.strip()
-        if not value:
-            return value
-        possible_formats = [
-            "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y",
-            "%d.%m.%Y", "%m/%d/%Y", "%d %b %Y", "%d %B %Y"
-        ]
-        for fmt in possible_formats:
-            try:
-                dt = datetime.strptime(value, fmt)
-                return dt.strftime("%d-%b-%Y")
-            except ValueError:
-                continue
-        return value
-
-    if isinstance(d, dict):
-        new_dict = {}
-        for k, v in d.items():
-            if k in DATE_FIELDS and isinstance(v, str):
-                new_dict[k] = try_format_date(v)
-            else:
-                new_dict[k] = format_date_fields(v)
-        return new_dict
-    elif isinstance(d, list):
-        return [format_date_fields(i) for i in d]
-    else:
-        return d
 
     
 def merge_model_into_full(full_json, model_json):
@@ -121,12 +52,13 @@ def process_response_data(result, pdf_text):
 
     r1['response']['data']['tariff'] = ""
     r1['response']['data']['bGroup'] = "Landmark"
-    r1['response']['data']['customerEmail']=""
-    r1['response']['data']['customerPhone']=""
 
     # Lookup policy based on keyword and company
     insurer_name = r1['response']['data'].get('insuranceCompany')
     print(insurer_name)
+    make = r1['response']['data'].get('make')
+    model = r1['response']['data'].get('model')
+    print(make, model)
     policy_match = lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy)
     if policy_match:
         r1['response']['data'].update(policy_match)
@@ -136,9 +68,23 @@ def process_response_data(result, pdf_text):
     mapped = map_company_name(insurer_name)
     r1['response']['company'] = mapped
     r1['response']['data']['insuranceCompany'] = mapped
+    
+    mapped1 = map_make_name(make, model)
+    r1['response']['data']['make'] = mapped1
+    extracted_model = r1['response']['data'].get('model')
+    extracted_variant= r1['response']['data'].get('variant')
+    model_clean, variant_clean = split_model_and_variant(extracted_model, mapped1, df_make, extracted_variant)
+
+    r1['response']['data']['model'] = model_clean
+    r1['response']['data']['variant'] = variant_clean
+
+    r1['response']['data'] = append_year_to_policy_no(r1['response']['data'])
+    veh_no = r1['response']['data'].get('vehicleNo', '')
+    if isinstance(veh_no, str) and veh_no.strip().upper() == "NEW":
+        r1['response']['data']['vehicleNo'] = "APPLIEDFOR"
     # Remove null-like keys
-    r1_clean = remove_nulls(r1)
-    r1_clean = format_date_fields(r1_clean)
+    r1_clean = process_policy_data(r1)
+    r1_clean = clean_all_fields(r1_clean)
     data_fields = r1_clean.get('response', {}).get('data', {})
     filled_fields = sum(
         1 for v in data_fields.values()

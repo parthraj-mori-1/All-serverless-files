@@ -51,7 +51,17 @@ def lambda_handler(event, context):
 
     file_content = base64.b64decode(event['body'])
     pdf_document = fitz.open(stream=file_content, filetype="pdf")
-    pdf_text = "".join(page.get_text() for page in pdf_document)
+    pdf_text = ""
+    for page in pdf_document:
+        blocks = page.get_text("blocks")  # returns tuples (x0, y0, x1, y1, text, block_no, block_type)
+        for b in blocks:
+            pdf_text += b[4] + "\n"
+
+    print("=== Extracted Text Preview ===")
+    for line in pdf_text.split("\n"):
+        if "TP" in line or "Third" in line or "third" in line:
+            print(line)
+
 
     #print(pdf_text)
 
@@ -67,6 +77,7 @@ def lambda_handler(event, context):
         "• Format all dates as dd-MMM-yyyy.\n"
         "• Set missing entity values as null.\n"
         "• For 'model/variant', split on '/' and assign separately.\n"
+        "• Often written together like: Engine/Chassis: Split them correctly: * FIRST value = engineNumber * SECOND value = chassisNumber"
         "• Do not mix values from different sections; analyze smartly.\n"
         "• paOwner = value for PA cover for Owner Driver under PA Benefit.\n"
         "• Do not include Rs or other currency symbols.\n"
@@ -76,9 +87,14 @@ def lambda_handler(event, context):
         "• Understand which field comes from which section.\n"
         "• Distinguish properly between OD and third party amounts.\n"
         "• Convert all numeric values to integers."
-        "• For thirdParty always take the Basic third party /Basic TP Premimum."
+        "• *Strictly* For 'thirdParty', extract ONLY the value directly next to the label 'Basic TP Premium' or 'Basic Third Party Premium'. Ignore any 'TP Total', 'TOTAL PREMIUM', or combined totals."
         "• *Strictly* for vehicleCCOrGVW just give the numeric value (remove units/suffixes).\n\n"
-        "Note: 'businessLockedAt' check for the business center or servicing branch city — not the RTO or registration location. RTO-related information must be ignored for this field."
+        """Note: For businessLockedAt:**
+    - Find city from "Servicing Branch:" OR "Business Center:" OR "Issue Office:" OR "Issued by branch:"
+    - Extract ONLY the city name
+    - IGNORE RTO location - this is NOT businessLockedAt
+    - IGNORE vehicle registration location
+    -  Look for office/branch location where policy was issued"""
         "Content of the policy document:\n"
         f"{pdf_text}\n\n"
         "Follow this JSON schema exactly:\n"
