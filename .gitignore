@@ -1,3 +1,5 @@
 .aws-sam/
 sam-installation/
+__pycache__/
+text_extractor_utils.py
 get-pip.py

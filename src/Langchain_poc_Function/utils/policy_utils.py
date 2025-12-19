@@ -44,14 +44,8 @@ def extract_salutation_and_clean_name(data_section):
     return data_section
 
 def append_year_to_policy_no(data_section):
-    """
-    Rules:
-    1. If insurer is TATA or SBI → append policy start year.
-    2. Before appending:
-         • If TATA policy has suffix patterns like '01 00', remove them.
-    3. No duplicate year appending.
-    """
-
+    import re
+    
     if not isinstance(data_section, dict):
         return data_section
 
@@ -64,40 +58,44 @@ def append_year_to_policy_no(data_section):
 
     insurer_clean = insurer.upper().strip()
 
-    # Valid insurers for year appending
+    # Allowed insurers
     valid_insurers = [
         "TATA", "TATA AIG", "TATA AIG GENERAL INSURANCE CO LTD",
-        "SBI", "SBI GENERAL", "SBI GENERAL INSURANCE COMPANY LIMITED"
+        "SBI", "SBI GENERAL", "SBI GENERAL INSURANCE COMPANY LIMITED",
+        "MANIPAL","MANIPALCIGNA HEALTH INSURANCE COMPANY LIMITED","CARE","CARE HEALTH INSURANCE LIMITED",
     ]
 
     if insurer_clean not in valid_insurers:
         return data_section
 
-    import re
+    # Extract year from inception
     match = re.search(r"(\d{4})", inception)
     if not match:
         return data_section
 
     year = match.group(1)
 
-    # Avoid double-appending
-    if policy_no.endswith(f"-{year}") or policy_no.endswith(f"/{year}"):
+    # ---------------------------------------------------------
+    # NEW: Extract ONLY the leading uninterrupted digit sequence
+    # ---------------------------------------------------------
+    main_no_match = re.match(r"^(\d+)", policy_no)
+    if main_no_match:
+        policy_no_clean = main_no_match.group(1)
+    else:
+        policy_no_clean = policy_no.strip()
+
+    # Avoid duplicates
+    if policy_no_clean.endswith(f"-{year}"):
+        data_section["policyNo"] = policy_no_clean
         return data_section
 
-    if "TATA" in insurer_clean:
-        # common suffix patterns: "01 00" or "01 0" or "01    00"
-        tata_suffix_pattern = r"\s0{0,}1\s0{1,}$"
+    # Final policy number
+    final_policy_no = f"{policy_no_clean}-{year}"
 
-        cleaned_policy_no = re.sub(tata_suffix_pattern, "", policy_no).strip()
-
-        # enforce cleaned version only if changed
-        if cleaned_policy_no != policy_no:
-            policy_no = cleaned_policy_no
-
-    updated_policy_no = f"{policy_no}-{year}"
-    data_section["policyNo"] = updated_policy_no
-
+    data_section["policyNo"] = final_policy_no
     return data_section
+
+
 
 
 
@@ -134,6 +132,10 @@ def process_policy_data(data):
                 elif key_lower in ["customerphone"]:
                     if is_masked(val):
                         print(f"[MASKED] Phone masked → clearing '{val}'")
+                        obj[key] = ""
+                elif key_lower in ["panno"]:
+                    if is_masked(val):
+                        print(f"[MASKED] Pan masked → clearing '{val}'")
                         obj[key] = ""
                 else:
                     obj[key] = clean_masked_fields(val)

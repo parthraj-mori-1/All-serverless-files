@@ -2,14 +2,18 @@ import boto3
 from io import BytesIO
 import pandas as pd
 from rapidfuzz import process, fuzz
+import re
+import os
 
 
 s3_client = boto3.client("s3")
+
+print(os.getcwd())
 excel_response_tf = s3_client.get_object(Bucket='landmark-policy-data', Key='TP Amount.xlsx')
 excel_file_tf = BytesIO(excel_response_tf['Body'].read())
-df_tf_premium = pd.read_excel(excel_file_tf, sheet_name='Petrol-Diesel-CNG')
-df_tp_premium = pd.read_excel(excel_file_tf, sheet_name='Electric')
-df_od_policy = pd.read_excel(excel_file_tf, sheet_name='keyword to product & category')
+df_tf_premium = pd.read_excel(excel_file_tf, sheet_name='Petrol-Diesel-CNG').fillna("")
+df_tp_premium = pd.read_excel(excel_file_tf, sheet_name='Electric').fillna("")
+df_od_policy = pd.read_excel(excel_file_tf, sheet_name='keyword to product & category').fillna("")
 
 excel_response_city = s3_client.get_object(Bucket='landmark-policy-data', Key='City Region Mapping 1.xlsx')
 excel_file_city = BytesIO(excel_response_city['Body'].read())
@@ -25,115 +29,399 @@ df_make= pd.read_excel(excel_file_make, sheet_name='Sheet1')
 
 
 def lookup_region(city, df):
+    print("\n--- lookup_region ---")
+    print("Input city:", city)
+
     if not city or 'City' not in df.columns or 'RegionName' not in df.columns:
+        print("Missing city or required columns")
         return None
+
     city_clean = city.strip().lower()
+    print("Cleaned city:", city_clean)
+
     df['City_clean'] = df['City'].str.strip().str.lower()
     match = df[df['City_clean'] == city_clean]
-    return match['RegionName'].iloc[0] if not match.empty else None
 
-def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium):
-    if tp_premium is None:
+    if match.empty:
+        print("No region found for:", city_clean)
         return None
+
+    region = match['RegionName'].iloc[0]
+    print("Matched region:", region)
+    return region
+
+
+def extract_years_from_remark(remark):
+
+    text = str(remark).lower()
+
+    od_year = None
+    tp_year = None
+
+    od_match = re.search(
+        r'(?:od policy period|own damage)[^0-9]*(\d+)\s*year',
+        text
+    )
+    if od_match:
+        od_year = int(od_match.group(1))
+
+    if "od policy period not" in text:
+        od_year = None
+
+    tp_match = re.search(
+        r'(?:tp policy|tp)[^0-9]*(\d+)\s*year',
+        text
+    )
+    if tp_match:
+        tp_year = int(tp_match.group(1))
+
+    if "tp not" in text:
+        tp_year = None
+
+    return od_year, tp_year
+
+
+def extract_tp_passenger(remark):
+    """
+    Extract TP and Passenger values from remarks like:
+    'please share TP - 14343 & Passenger - 6139'
+    """
+    text = remark.lower()
+    m = re.search(r'tp\s*[:=\-]?\s*(\d+).*?passenger\s*[:=\-]?\s*(\d+)', text)
+    if m:
+        tp = int(m.group(1))
+        passenger = int(m.group(2))
+        return tp, passenger
+    return None, None
+
+
+
+
+def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp_year):
+    print("\n--- lookup_vehicle_details ---")
+    print("Input TP Premium:", tp_premium)
+
+    if tp_premium is None:
+        print("TP premium is None")
+        return None
+
+    df_tp_premium['remark_clean'] = (
+        df_tp_premium["Remark"].astype(str).apply(normalize_keyword)
+    )
+    df_tf_premium['remark_clean'] = (
+        df_tf_premium["Remark"].astype(str).apply(normalize_keyword)
+    )
+    print("Checking TF Premium File...")
     tf_match = df_tf_premium[df_tf_premium['TP_Premium'] == tp_premium]
     if not tf_match.empty:
-        return {
-            'productName': tf_match['Product'].iloc[0],
-            'category': tf_match['Category'].iloc[0],
-            'productCategory': tf_match['Category'].iloc[0],
-            'riskCategory': tf_match['Risk Category'].iloc[0]
-        }
-    tp_match = df_tp_premium[df_tp_premium['TP_Premium'] == tp_premium]
-    if not tp_match.empty:
-        return {
-            'productName': tp_match['Product'].iloc[0],
-            'category': tp_match['Category'].iloc[0],
-            'productCategory': tp_match['Category'].iloc[0],
-            'riskCategory': tp_match['Risk Category'].iloc[0]
-        }
-    return None
-
-def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy):
-    """
-    Match both keyword (exact match in PDF text) and insurance company (partial match).
-    Returns category and product if both match.
-    """
-    if not insurer_name or not pdf_text:
-        return None
-
-    pdf_text_lower = pdf_text.lower()
-    insurer_name_lower = insurer_name.strip().lower()
-
-    # Normalize and create lowercase columns for matching
-    df_od_policy['keyword_clean'] = df_od_policy['Keywords'].astype(str).str.strip().str.lower()
-    df_od_policy['insurer_clean'] = df_od_policy['Ins co name'].astype(str).str.strip().str.lower()
-
-    for _, row in df_od_policy.iterrows():
-        keyword = row['keyword_clean']
-        company_name = row['insurer_clean']
-        # Exact keyword match in PDF
-        if keyword in pdf_text_lower:
-            print(keyword)
-            # Partial company name match
-            if company_name in insurer_name_lower or insurer_name_lower in company_name:
-                return {
-                    'category': row['Category'],
-                    'productCategory':row['Category'],
-                    'productName': row['Product'],
-                    'riskCategory':row['Risk Category']
+        print("Found match in TF Premium File")
+        if (len(tf_match)==1):
+            print(tf_match)
+            remark= tf_match["remark_clean"].iloc[0]
+            print(remark)
+            tp, passenger= extract_tp_passenger(remark)
+            print(tp, passenger)
+            if remark:
+                return{
+                    'productName': tf_match['Product'].iloc[0],
+                    'category': tf_match['Category'].iloc[0],
+                    'productCategory': tf_match['Category'].iloc[0],
+                    'riskCategory': tf_match['Risk Category'].iloc[0],
+                    'thirdParty': tp,
+                    'passanger': passenger
                 }
 
+            print(tf_match.iloc[0])
+            return {
+                'productName': tf_match['Product'].iloc[0],
+                'category': tf_match['Category'].iloc[0],
+                'productCategory': tf_match['Category'].iloc[0],
+                'riskCategory': tf_match['Risk Category'].iloc[0]
+            }
+
+        if (len(tf_match)>1):
+            for idx, row in tf_match.iterrows():
+                remark = row.get("remark_clean", "")
+                print("remark : ", remark)
+                od_y, tp_y = extract_years_from_remark(remark)
+
+                print("\nChecking remark ->", remark)
+                print("  Extracted:", od_y, tp_y)
+
+                # Match condition: remark-years == actual-policy-years
+                if (od_y == od_year) and (tp_y == tp_year):
+                    print("  ✓ Selected by remark match:", row['Product'])
+                    return {
+                        'category': row['Category'],
+                        'productCategory': row['Category'],
+                        'productName': row['Product'],
+                        'riskCategory': row['Risk Category']
+                    }
+
+            print("\n⚠ No remark match found → returning first match.")
+            return {
+                'productName': tf_match['Product'].iloc[0],
+                'category': tf_match['Category'].iloc[0],
+                'productCategory': tf_match['Category'].iloc[0],
+                'riskCategory': tf_match['Risk Category'].iloc[0]
+            }
+
+    print("Checking TP Premium File...")
+    tp_match = df_tp_premium[df_tp_premium['TP_Premium'] == tp_premium]
+    if not tp_match.empty:
+        print("Found match in TP Premium File")
+        print("len of tp_match : ",len(tp_match))
+        print(tp_match)
+        if (len(tp_match)==1):
+            remark= tp_match["remark_clean"].iloc[0]
+            tp, passenger= extract_tp_passenger(remark)
+            if remark:
+                return{
+                    'productName': tp_match['Product'].iloc[0],
+                    'category': tp_match['Category'].iloc[0],
+                    'productCategory': tp_match['Category'].iloc[0],
+                    'riskCategory': tp_match['Risk Category'].iloc[0],
+                    'thirdParty': tp,
+                    'passanger': passenger
+                }
+
+            print(tp_match.iloc[0])
+            return {
+                'productName': tp_match['Product'].iloc[0],
+                'category': tp_match['Category'].iloc[0],
+                'productCategory': tp_match['Category'].iloc[0],
+                'riskCategory': tp_match['Risk Category'].iloc[0]
+            }
+            
+        if (len(tp_match)>1):
+            for idx, row in tp_match.iterrows():
+                remark = row.get("remark_clean", "")
+                print("remark : ", remark)
+                od_y, tp_y = extract_years_from_remark(remark)
+
+                print("\nChecking remark ->", remark)
+                print("  Extracted:", od_y, tp_y)
+
+                # Match condition: remark-years == actual-policy-years
+                if (od_y == od_year) and (tp_y == tp_year):
+                    print("  ✓ Selected by remark match:", row['Product'])
+                    return {
+                        'category': row['Category'],
+                        'productCategory': row['Category'],
+                        'productName': row['Product'],
+                        'riskCategory': row['Risk Category']
+                    }
+
+            print("\n⚠ No remark match found → returning first match.")
+            return {
+                'productName': tp_match['Product'].iloc[0],
+                'category': tp_match['Category'].iloc[0],
+                'productCategory': tp_match['Category'].iloc[0],
+                'riskCategory': tp_match['Risk Category'].iloc[0]
+            }
+
+
+    print("No vehicle details found for TP Premium:", tp_premium)
     return None
+
+
+
+def normalize_keyword(t: str):
+    if not isinstance(t, str):
+        return ""
+    t = t.lower()
+    t = re.sub(r"[^a-z0-9]+", " ", t)  # replace punctuation/newlines
+    t = re.sub(r"\s+", " ", t)        # collapse multiple spaces
+    return t.strip()
+
+
+
+def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, od_year, tp_year):
+    print("\n--- lookup_policy_by_keyword_and_company ---")
+
+    if not insurer_name or not pdf_text:
+        print("  Missing insurer_name or pdf_text")
+        return None
+
+    pdf_norm = normalize_keyword(pdf_text)  # normalize PDF
+    insurer_name_lower = insurer_name.strip().lower()
+
+    # Normalize ONLY keywords
+    df_od_policy['keyword_clean'] = (
+        df_od_policy['Keywords'].astype(str).apply(normalize_keyword)
+    )
+
+    # Company clean = lowercase ONLY (not spacing normalization)
+    df_od_policy['insurer_clean'] = (
+        df_od_policy['Ins co name'].astype(str).str.strip().str.lower()
+    )
+
+    df_od_policy['remark_clean'] = (
+        df_od_policy["Remark"].astype(str).apply(normalize_keyword)
+    )
+
+    # Step 1: Filter companies using normal substring logic
+    print("\nStep 1: Filtering by Company Name...")
+    company_matches = df_od_policy[
+        df_od_policy['insurer_clean'].apply(
+            lambda excel_ins: excel_ins != "" and excel_ins in insurer_name_lower
+        )
+    ]
+
+    if company_matches.empty:
+        print("  No company match found for:", insurer_name_lower)
+        return None
+
+    print(f"✓ Found {len(company_matches)} matching company rows")
+
+    # Step 2: Exact keyword presence on normalized text
+    print("\nStep 2: Checking normalized keywords...")
+    matched_rows=[]
+    for idx, row in company_matches.iterrows():
+        keyword_norm = row['keyword_clean']
+        print(f"\nChecking keyword: '{keyword_norm}'")
+
+        if keyword_norm and keyword_norm in pdf_norm:
+            print("  ✓ Keyword found:", keyword_norm)
+            matched_rows.append(row)
+   
+        else:
+            print("  ✗ Not matched:", keyword_norm)
+
+    if len(matched_rows)==0:
+        print(" No keyword match found for matched company rows")
+        return None 
+    
+    elif len(matched_rows)==1:
+        return {
+        'category': matched_rows[0]['Category'],
+        'productCategory': matched_rows[0]['Category'],
+        'productName': matched_rows[0]['Product'],
+        'riskCategory': matched_rows[0]['Risk Category']
+    }
+
+    else:
+        print("\nPolicy Extracted => OD:", od_year, "TP:", tp_year)
+        for _, row in enumerate(matched_rows):
+            remark = row.get("remark_clean", "")
+            print("remark : ", remark)
+            od_y, tp_y = extract_years_from_remark(remark)
+
+            print("\nChecking remark ->", remark)
+            print("  Extracted:", od_y, tp_y)
+
+            # Match condition: remark-years == actual-policy-years
+            if (od_y == od_year) and (tp_y == tp_year):
+                print("  ✓ Selected by remark match:", row['Product'])
+                return {
+                    'category': row['Category'],
+                    'productCategory': row['Category'],
+                    'productName': row['Product'],
+                    'riskCategory': row['Risk Category']
+                }
+
+        print("\n⚠ No remark match found → returning first match.")
+        first = matched_rows[0]
+        return {
+            'category': first['Category'],
+            'productCategory': first['Category'],
+            'productName': first['Product'],
+            'riskCategory': first['Risk Category'],
+        }
+
 
 def map_company_name(extracted_name: str, threshold: int = 80):
     """
-    Map extracted insurance company name to closest match in master list.
-    Prevents false positives when multiple insurers share common words like
-    'INSURANCE COMPANY LIMITED'.
+    Robust insurance company name matching:
+    1) Pre-clean input and master list
+    2) Use meaningful tokens to filter candidates
+    3) Fuzzy match only inside correct group
+    4) Token-overlap fallback
+    5) Never returns wrong company name like SBI for RELIANCE
     """
 
     if 'InsCompanyName' not in df_ins.columns:
         raise ValueError("DataFrame must contain 'InsCompanyName' column")
 
-    # Clean and prepare master list
+    # ----------------------------
+    # CLEAN MASTER LIST
+    # ----------------------------
     df_ins['InsCompanyName'] = (
         df_ins['InsCompanyName']
         .astype(str)
+        .str.replace(r"[^A-Za-z0-9 ]", " ", regex=True)
+        .str.replace(r"\s+", " ", regex=True)
         .str.strip()
         .str.upper()
     )
-    master_list = df_ins['InsCompanyName'].dropna().unique().tolist()
-    print(master_list)
 
-    if not extracted_name or not isinstance(extracted_name, str) or extracted_name.strip() == "":
+    master_list = df_ins['InsCompanyName'].dropna().unique().tolist()
+
+    # ----------------------------
+    # VALIDATE INPUT
+    # ----------------------------
+    if not extracted_name or not isinstance(extracted_name, str):
         return None
 
-    extracted_name = extracted_name.strip().upper()
-
-    # Pre-filter: only keep master names that share at least one unique token (excluding common ones)
-    common_words = {"INSURANCE", "COMPANY", "LIMITED", "GENERAL", "LIFE", "HEALTH", "INDIA", "OF", "THE"}
-    extracted_tokens = set(extracted_name.split()) - common_words
-    print(extracted_tokens)
-
-    filtered_master = [
-        name for name in master_list
-        if extracted_tokens & (set(name.split()) - common_words)
-    ]
-    print(filtered_master)
-    # If nothing remains, fallback to all
-    if not filtered_master:
-        filtered_master = master_list
-
-    # Fuzzy match on filtered set
-    best_match = process.extractOne(
-        extracted_name,
-        filtered_master,
-        scorer=fuzz.token_sort_ratio
+    extracted_name = (
+        extracted_name.strip()
+        .upper()
+        .replace(".", "")
     )
-    print(best_match)
-    if best_match and best_match[1] >= threshold:
-        return best_match[0]
-    return None
+
+    extracted_name = " ".join(extracted_name.split())  # normalize spaces
+
+    # ----------------------------
+    # DEFINE COMMON WORDS TO IGNORE
+    # ----------------------------
+    common_words = {
+        "INSURANCE", "INSURER", "COMPANY", "LIMITED", "GENERAL",
+        "LTD", "CO", "PVT", "LIFE", "HEALTH", "INDIA", "OF", "THE"
+    }
+
+    # ----------------------------
+    # EXTRACT MEANINGFUL TOKENS
+    # ----------------------------
+    extracted_tokens = set(extracted_name.split()) - common_words
+
+    # If nothing meaningful, fallback to plain fuzzy
+    if not extracted_tokens:
+        best = process.extractOne(extracted_name, master_list, scorer=fuzz.ratio)
+        return best[0] if best and best[1] >= threshold else None
+
+    # ----------------------------
+    # 1) FILTER CANDIDATES BY TOKEN OVERLAP
+    # ----------------------------
+    filtered = []
+    for name in master_list:
+        name_tokens = set(name.split()) - common_words
+        if extracted_tokens & name_tokens:
+            filtered.append(name)
+
+    # If meaningful company tokens found
+    if filtered:
+        best = process.extractOne(extracted_name, filtered, scorer=fuzz.ratio)
+
+        if best and best[1] >= threshold:
+            return best[0]
+
+        # If fuzzy < threshold but token overlap exists → RETURN highest overlap
+        overlap_scores = []
+        for name in filtered:
+            name_tokens = set(name.split()) - common_words
+            overlap_scores.append((name, len(extracted_tokens & name_tokens)))
+
+        best_token_match = max(overlap_scores, key=lambda x: x[1])
+        if best_token_match[1] > 0:
+            return best_token_match[0]
+
+    # ----------------------------
+    # 2) FINAL FALLBACK: Global fuzzy (VERY RARE)
+    # ----------------------------
+    best = process.extractOne(extracted_name, master_list, scorer=fuzz.ratio)
+    return best[0] if best and best[1] >= threshold else None
+
+
 
 def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75):
     """

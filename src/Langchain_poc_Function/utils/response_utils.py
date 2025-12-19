@@ -8,6 +8,21 @@ response1 = s3_client.get_object(Bucket='landmark-policy-data', Key='json_format
 json_data1 = response1['Body'].read().decode('utf-8')
 data1 = json.loads(json_data1)
 
+
+def remove_keys_recursive(obj, keys_to_remove):
+    if isinstance(obj, dict):
+        # Remove matching keys at this level
+        for key in keys_to_remove:
+            obj.pop(key, None)
+
+        # Recurse deeper
+        for k, v in list(obj.items()):
+            remove_keys_recursive(v, keys_to_remove)
+
+    elif isinstance(obj, list):
+        for item in obj:
+            remove_keys_recursive(item, keys_to_remove)
+
     
 def merge_model_into_full(full_json, model_json):
     for key, value in model_json.items():
@@ -16,6 +31,8 @@ def merge_model_into_full(full_json, model_json):
                 merge_model_into_full(full_json[key], value)
             else:
                 full_json[key] = value
+        else:
+            full_json[key]=value
     return full_json
 
 def process_response_data(result, pdf_text):
@@ -38,31 +55,37 @@ def process_response_data(result, pdf_text):
         if region:
             r1['response']['data']['customerRegion'] = region
 
-    # Add vehicle details if thirdParty is numeric
-    third_party_value = r1['response']['data'].get('thirdParty')
-    if third_party_value:
-        try:
-            tp_premium = float(third_party_value)
-            vehicle_details = lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium)
-            if vehicle_details:
-                r1['response']['category'] = vehicle_details.get('category', r1['response'].get('category'))
-                r1['response']['data'].update(vehicle_details)
-        except ValueError:
-            print("Non-numeric thirdParty value, skipping vehicle lookup.")
 
     r1['response']['data']['tariff'] = ""
     r1['response']['data']['bGroup'] = "Landmark"
 
     # Lookup policy based on keyword and company
     insurer_name = r1['response']['data'].get('insuranceCompany')
+    od_year = r1['response']['data'].get('OD_Years')
+    tp_year = r1['response']['data'].get('TP_Years')
+    print("od_year : ",od_year)
+    print("tp_year : ",tp_year)
     print(insurer_name)
     make = r1['response']['data'].get('make')
     model = r1['response']['data'].get('model')
     print(make, model)
-    policy_match = lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy)
+    policy_match = lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, od_year, tp_year)
+    print("policy_match : ",policy_match)
     if policy_match:
         r1['response']['data'].update(policy_match)
         r1['response']['category'] = policy_match.get('category', r1['response'].get('category'))
+
+    # Add vehicle details if thirdParty is numeric
+    third_party_value = r1['response']['data'].get('thirdParty')
+    if third_party_value:
+        try:
+            tp_premium = float(third_party_value)
+            vehicle_details = lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp_year)
+            if vehicle_details:
+                r1['response']['category'] = vehicle_details.get('category', r1['response'].get('category'))
+                r1['response']['data'].update(vehicle_details)
+        except ValueError:
+            print("Non-numeric thirdParty value, skipping vehicle lookup.")
 
     # Normalize insurance company name using Excel master
     mapped = map_company_name(insurer_name)
@@ -83,6 +106,14 @@ def process_response_data(result, pdf_text):
     if isinstance(veh_no, str) and veh_no.strip().upper() == "NEW":
         r1['response']['data']['vehicleNo'] = "APPLIEDFOR"
     # Remove null-like keys
+    fuelType = r1['response']['data'].get('fuelType')
+
+    if isinstance(fuelType, str):
+        clean_fuel = re.sub(r"[\(\[\{<].*?[\)\]\}>]", "", fuelType).strip()
+    else:
+        clean_fuel = fuelType  # keep as is or convert to empty string
+
+    r1['response']['data']['fuelType'] = clean_fuel
     r1_clean = process_policy_data(r1)
     r1_clean = clean_all_fields(r1_clean)
     data_fields = r1_clean.get('response', {}).get('data', {})
@@ -91,6 +122,9 @@ def process_response_data(result, pdf_text):
         if v not in [None, "", " ", "null", "na", "n/a", "NA", "N/A"]
     )
     r1_clean['response']['count'] = filled_fields
+    key = ["OD_Years", "TP_Years"]
+    remove_keys_recursive(r1_clean, key)
+
     print(f"Filled data fields: {r1_clean}")
 
 

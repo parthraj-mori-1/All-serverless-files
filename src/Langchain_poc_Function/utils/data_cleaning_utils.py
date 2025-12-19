@@ -58,6 +58,10 @@ def normalize_numeric_fields(data, parent_key="root"):
         "thirdparty",
         "totalod",
         "paowner",
+        "passanger",
+        "otherliabilitypremium",
+        "nonelectricalaccessories",
+        "electricalaccessories"
     }
 
     def convert_num(value, key_path, key_name):
@@ -112,7 +116,6 @@ def normalize_numeric_fields(data, parent_key="root"):
 # -------------------------------------------------
 def format_date_fields(data):
     """Recursively normalize known date fields into dd-MMM-yyyy format."""
-
     def try_format_date(value):
         if not isinstance(value, str):
             return value
@@ -120,17 +123,55 @@ def format_date_fields(data):
         if not value:
             return value
 
+        # common formats (include time variants)
         possible_formats = [
             "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y",
-            "%d.%m.%Y", "%m/%d/%Y", "%d %b %Y", "%d %B %Y"
+            "%d.%m.%Y", "%m/%d/%Y", "%d %b %Y", "%d %B %Y",
+            # time-containing variants
+            "%d %b %Y %H:%M", "%d %b %Y %H:%M:%S",
+            "%d-%b-%Y %H:%M", "%d-%b-%Y %H:%M:%S",
+            "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"
         ]
+
+        # Try strict formats first
         for fmt in possible_formats:
             try:
                 dt = datetime.strptime(value, fmt)
                 return dt.strftime("%d-%b-%Y")
             except ValueError:
                 continue
-        return value
+
+        # Fallback 1: if there's an obvious time portion (HH:MM or HH:MM:SS), strip it and try again
+        # Keep up to the first 3 tokens (e.g. '21 Nov 2025 02:17' -> '21 Nov 2025')
+        tokens = value.split()
+        if len(tokens) >= 3:
+            candidate = " ".join(tokens[:3])
+            for fmt in ["%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"]:
+                try:
+                    dt = datetime.strptime(candidate, fmt)
+                    return dt.strftime("%d-%b-%Y")
+                except ValueError:
+                    continue
+
+        # Fallback 2: try to extract a dd, mon, yyyy pattern with regex
+        m = re.search(r"(\d{1,2}[-/ ]\w{3,9}[-/ ]\d{4})", value)
+        if m:
+            candidate = m.group(1)
+            for fmt in ["%d-%b-%Y", "%d %b %Y", "%d-%m-%Y", "%d/%m/%Y"]:
+                try:
+                    dt = datetime.strptime(candidate, fmt)
+                    return dt.strftime("%d-%b-%Y")
+                except ValueError:
+                    continue
+
+        # Fallback 3: if python-dateutil is installed, use it for very flexible parsing
+        try:
+            from dateutil import parser as _parser
+            dt = _parser.parse(value, fuzzy=True)
+            return dt.strftime("%d-%b-%Y")
+        except Exception:
+            # dateutil not available or parsing failed -> return original value
+            return value
 
     if isinstance(data, dict):
         result = {}
@@ -144,7 +185,6 @@ def format_date_fields(data):
         return [format_date_fields(i) for i in data]
     else:
         return data
-
 
 # -------------------------------------------------
 #   Unified Cleanup Function
