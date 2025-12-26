@@ -8,7 +8,6 @@ import os
 
 s3_client = boto3.client("s3")
 
-print(os.getcwd())
 excel_response_tf = s3_client.get_object(Bucket='landmark-policy-data', Key='TP Amount.xlsx')
 excel_file_tf = BytesIO(excel_response_tf['Body'].read())
 df_tf_premium = pd.read_excel(excel_file_tf, sheet_name='Petrol-Diesel-CNG').fillna("")
@@ -116,11 +115,9 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
     if not tf_match.empty:
         print("Found match in TF Premium File")
         if (len(tf_match)==1):
-            print(tf_match)
             remark= tf_match["remark_clean"].iloc[0]
-            print(remark)
             tp, passenger= extract_tp_passenger(remark)
-            print(tp, passenger)
+            #print(tp, passenger)
             if remark:
                 return{
                     'productName': tf_match['Product'].iloc[0],
@@ -131,7 +128,6 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
                     'passanger': passenger
                 }
 
-            print(tf_match.iloc[0])
             return {
                 'productName': tf_match['Product'].iloc[0],
                 'category': tf_match['Category'].iloc[0],
@@ -142,15 +138,15 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
         if (len(tf_match)>1):
             for idx, row in tf_match.iterrows():
                 remark = row.get("remark_clean", "")
-                print("remark : ", remark)
+                #print("remark : ", remark)
                 od_y, tp_y = extract_years_from_remark(remark)
 
-                print("\nChecking remark ->", remark)
-                print("  Extracted:", od_y, tp_y)
+                #print("\nChecking remark ->", remark)
+                #print("  Extracted:", od_y, tp_y)
 
                 # Match condition: remark-years == actual-policy-years
                 if (od_y == od_year) and (tp_y == tp_year):
-                    print("  ✓ Selected by remark match:", row['Product'])
+                    #print("  ✓ Selected by remark match:", row['Product'])
                     return {
                         'category': row['Category'],
                         'productCategory': row['Category'],
@@ -185,7 +181,7 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
                     'passanger': passenger
                 }
 
-            print(tp_match.iloc[0])
+            #print(tp_match.iloc[0])
             return {
                 'productName': tp_match['Product'].iloc[0],
                 'category': tp_match['Category'].iloc[0],
@@ -200,11 +196,11 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
                 od_y, tp_y = extract_years_from_remark(remark)
 
                 print("\nChecking remark ->", remark)
-                print("  Extracted:", od_y, tp_y)
+                #print("  Extracted:", od_y, tp_y)
 
                 # Match condition: remark-years == actual-policy-years
                 if (od_y == od_year) and (tp_y == tp_year):
-                    print("  ✓ Selected by remark match:", row['Product'])
+                    #print("  ✓ Selected by remark match:", row['Product'])
                     return {
                         'category': row['Category'],
                         'productCategory': row['Category'],
@@ -279,14 +275,11 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
     matched_rows=[]
     for idx, row in company_matches.iterrows():
         keyword_norm = row['keyword_clean']
-        print(f"\nChecking keyword: '{keyword_norm}'")
+        #print(f"\nChecking keyword: '{keyword_norm}'")
 
         if keyword_norm and keyword_norm in pdf_norm:
-            print("  ✓ Keyword found:", keyword_norm)
+            #print("  ✓ Keyword found:", keyword_norm)
             matched_rows.append(row)
-   
-        else:
-            print("  ✗ Not matched:", keyword_norm)
 
     if len(matched_rows)==0:
         print(" No keyword match found for matched company rows")
@@ -304,11 +297,11 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
         print("\nPolicy Extracted => OD:", od_year, "TP:", tp_year)
         for _, row in enumerate(matched_rows):
             remark = row.get("remark_clean", "")
-            print("remark : ", remark)
+            #print("remark : ", remark)
             od_y, tp_y = extract_years_from_remark(remark)
 
-            print("\nChecking remark ->", remark)
-            print("  Extracted:", od_y, tp_y)
+            #print("\nChecking remark ->", remark)
+            #print("  Extracted:", od_y, tp_y)
 
             # Match condition: remark-years == actual-policy-years
             if (od_y == od_year) and (tp_y == tp_year):
@@ -448,10 +441,10 @@ def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75
     # --- Common non-distinct words ---
     common_words = {"PRIVATE", "COMPANY", "LIMITED", "INDIA", "CO", "PVT", "TWO","WHEELER","SCOOTER"}
     extracted_tokens = set(extracted_name.split()) - common_words
-    print(f"Extracted tokens: {extracted_tokens}")
+    #print(f"Extracted tokens: {extracted_tokens}")
     for token in extracted_tokens:
         if token in df_make['Make'].unique():
-            print(f"[DIRECT TOKEN MATCH] {token} → selected make")
+            #print(f"[DIRECT TOKEN MATCH] {token} → selected make")
             return token
 
     # --- Step 1: Filter by model (combine all model matches) ---
@@ -499,7 +492,7 @@ def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75
            extracted_tokens & (set(name.split()) - common_words)
     ]
 
-    print(f"Filtered candidates: {filtered_master}")
+    #print(f"Filtered candidates: {filtered_master}")
 
     if not filtered_master:
         filtered_master = master_list
@@ -510,7 +503,7 @@ def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75
         filtered_master,
         scorer=fuzz.token_sort_ratio
     )
-    print(f"Best match: {best_match}")
+    #print(f"Best match: {best_match}")
 
     if best_match and best_match[1] >= threshold:
         return best_match[0]

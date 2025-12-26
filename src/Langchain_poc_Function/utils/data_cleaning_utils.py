@@ -72,7 +72,7 @@ def normalize_numeric_fields(data, parent_key="root"):
         # Float → Integer
         if isinstance(value, float):
             int_val = int(value)
-            print(f"[NUMERIC] {key_path}: Float {value} → Int {int_val}")
+            #print(f"[NUMERIC] {key_path}: Float {value} → Int {int_val}")
             return int_val
 
         # String numeric → Integer
@@ -80,7 +80,7 @@ def normalize_numeric_fields(data, parent_key="root"):
             try:
                 num = float(value)
                 int_val = int(num)
-                print(f"[NUMERIC] {key_path}: String '{value}' → Int {int_val}")
+                #print(f"[NUMERIC] {key_path}: String '{value}' → Int {int_val}")
                 return int_val
             except ValueError:
                 return value
@@ -88,7 +88,7 @@ def normalize_numeric_fields(data, parent_key="root"):
         # NumPy numeric → Integer
         if isinstance(value, np.generic):
             int_val = int(value)
-            print(f"[NUMERIC] {key_path}: NumPy {value} → Int {int_val}")
+            #print(f"[NUMERIC] {key_path}: NumPy {value} → Int {int_val}")
             return int_val
 
         return value

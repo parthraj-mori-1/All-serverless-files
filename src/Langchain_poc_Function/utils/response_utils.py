@@ -68,9 +68,9 @@ def process_response_data(result, pdf_text):
     print(insurer_name)
     make = r1['response']['data'].get('make')
     model = r1['response']['data'].get('model')
-    print(make, model)
+    #print(make, model)
     policy_match = lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, od_year, tp_year)
-    print("policy_match : ",policy_match)
+    #print("policy_match : ",policy_match)
     if policy_match:
         r1['response']['data'].update(policy_match)
         r1['response']['category'] = policy_match.get('category', r1['response'].get('category'))
@@ -125,7 +125,7 @@ def process_response_data(result, pdf_text):
     key = ["OD_Years", "TP_Years"]
     remove_keys_recursive(r1_clean, key)
 
-    print(f"Filled data fields: {r1_clean}")
+    print(f"Filled data fields")
 
 
     return r1_clean

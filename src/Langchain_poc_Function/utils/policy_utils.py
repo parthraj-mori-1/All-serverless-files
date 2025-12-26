@@ -150,7 +150,7 @@ def process_policy_data(data):
         if not numbers:
             return value
         total = sum(int(n) for n in numbers)
-        print(f"[SEATING] Raw: '{value}' → Total Seats: {total}")
+        #print(f"[SEATING] Raw: '{value}' → Total Seats: {total}")
         return total
 
     # ---------- Main Processing ----------
