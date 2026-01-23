@@ -5,7 +5,7 @@ Description: >
 
 Globals:
   Function:
-    Runtime: python3.9
+    Runtime: python3.11
     Handler: main.lambda_handler
     Architectures:
       - x86_64  
@@ -36,3 +36,63 @@ Resources:
                 - "cognito-idp:InitiateAuth"
               Resource:
                 - "*"
+
+
+  HealthRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Health_request_Function/
+      Timeout: 380
+      MemorySize: 2048
+      Policies:
+        - Statement:
+            - Sid: "BedrockScopedAccess"
+              Effect: "Allow"
+              Action:
+                - "bedrock:InvokeModel"
+                - "s3:GetObject"
+                - "s3:PutObject"
+              Resource:
+                - "arn:aws:bedrock:*::foundation-model/*"
+                - "arn:aws:s3:::landmark-policy-data/*"
+
+        - Statement:
+            - Sid: "CognitoAccess"
+              Effect: "Allow"
+              Action:
+                - "cognito-idp:AdminSetUserPassword"
+                - "cognito-idp:InitiateAuth"
+              Resource:
+                - "*"
+
+
+  
+  HealthResponseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Health_response_Function/
+      Timeout: 380
+      MemorySize: 2048
+      Policies:
+        - Statement:
+            - Sid: "BedrockScopedAccess"
+              Effect: "Allow"
+              Action:
+                - "bedrock:InvokeModel"
+                - "s3:GetObject"
+                - "s3:PutObject"
+                - "s3:DeleteObject"
+              Resource:
+                - "arn:aws:bedrock:*::foundation-model/*"
+                - "arn:aws:s3:::landmark-policy-data/*"
+
+        - Statement:
+            - Sid: "CognitoAccess"
+              Effect: "Allow"
+              Action:
+                - "cognito-idp:AdminSetUserPassword"
+                - "cognito-idp:InitiateAuth"
+              Resource:
+                - "*"
+
+

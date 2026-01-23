@@ -222,6 +222,55 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
 
 
 
+
+# def resolve_tp_with_fallback(
+#     tp_premium,
+#     tp_context,
+#     df_tf_premium,
+#     df_tp_premium,
+#     od_year,
+#     tp_year
+# ):
+#     # 1️⃣ If TP exists in context, trust it
+#     if amount_exists_in_context(tp_premium, tp_context):
+#         print("✅ TP exists in context. Running primary lookup.")
+#         result = lookup_vehicle_details(
+#             tp_premium,
+#             df_tf_premium,
+#             df_tp_premium,
+#             od_year,
+#             tp_year
+#         )
+#         if result:
+#             return result
+
+#     print("⚠ Primary TP failed or not in context. Trying fallback amounts...")
+
+#     # 2️⃣ Try other amounts found in context
+#     candidate_amounts = extract_amounts_from_context(tp_context)
+#     print("Candidate TP amounts from context:", candidate_amounts)
+
+#     for amt in candidate_amounts:
+#         if not amount_exists_in_context(amt, tp_context):
+#             continue
+
+#         result = lookup_vehicle_details(
+#             amt,
+#             df_tf_premium,
+#             df_tp_premium,
+#             od_year,
+#             tp_year
+#         )
+#         if result:
+#             print("✅ Fallback TP resolved:", amt)
+#             return result
+
+#     print("❌ No TP could be resolved.")
+#     return None
+
+
+
+
 def normalize_keyword(t: str):
     if not isinstance(t, str):
         return ""
@@ -239,24 +288,20 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
         print("  Missing insurer_name or pdf_text")
         return None
 
-    pdf_norm = normalize_keyword(pdf_text)  # normalize PDF
+    pdf_norm = normalize_keyword(pdf_text)
     insurer_name_lower = insurer_name.strip().lower()
 
-    # Normalize ONLY keywords
     df_od_policy['keyword_clean'] = (
         df_od_policy['Keywords'].astype(str).apply(normalize_keyword)
     )
-
-    # Company clean = lowercase ONLY (not spacing normalization)
     df_od_policy['insurer_clean'] = (
         df_od_policy['Ins co name'].astype(str).str.strip().str.lower()
     )
-
     df_od_policy['remark_clean'] = (
         df_od_policy["Remark"].astype(str).apply(normalize_keyword)
     )
 
-    # Step 1: Filter companies using normal substring logic
+    # Step 1: Filter by company
     print("\nStep 1: Filtering by Company Name...")
     company_matches = df_od_policy[
         df_od_policy['insurer_clean'].apply(
@@ -270,57 +315,95 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
 
     print(f"✓ Found {len(company_matches)} matching company rows")
 
-    # Step 2: Exact keyword presence on normalized text
+    # Step 2: Keyword match
     print("\nStep 2: Checking normalized keywords...")
-    matched_rows=[]
-    for idx, row in company_matches.iterrows():
+    matched_rows = []
+
+    for _, row in company_matches.iterrows():
         keyword_norm = row['keyword_clean']
-        #print(f"\nChecking keyword: '{keyword_norm}'")
 
         if keyword_norm and keyword_norm in pdf_norm:
-            #print("  ✓ Keyword found:", keyword_norm)
+            print(keyword_norm)
+            row = row.copy()
+            row["is_standalone_od"] = (
+                "stand alone own damage" in keyword_norm or 
+                "standalone own damage" in keyword_norm
+            )
             matched_rows.append(row)
 
-    if len(matched_rows)==0:
+    if not matched_rows:
         print(" No keyword match found for matched company rows")
-        return None 
-    
-    elif len(matched_rows)==1:
+        return None
+
+    # ---------- SINGLE ROW ----------
+    if len(matched_rows) == 1:
+        row = matched_rows[0]
+        remark = row.get("remark_clean", "")
+        is_standalone_od = row.get("is_standalone_od", False)
+        print(is_standalone_od)
+
+        # If remark missing, accept match
+        if not remark:
+            print("⚠️ No remark found → accepting match without year validation")
+            return {
+                'category': row['Category'],
+                'productCategory': row['Category'],
+                'productName': row['Product'],
+                'riskCategory': row['Risk Category'],
+                'isStandaloneOD': is_standalone_od
+            }
+
+        od_y, tp_y = extract_years_from_remark(remark)
+
+        if is_standalone_od:
+            print("✓ Standalone OD policy detected")
+            if od_y != od_year:
+                print("❌ OD year mismatch → blank")
+                return None
+        else:
+            if od_y != od_year or tp_y != tp_year:
+                print("❌ Year mismatch → blank")
+                return None
+
         return {
-        'category': matched_rows[0]['Category'],
-        'productCategory': matched_rows[0]['Category'],
-        'productName': matched_rows[0]['Product'],
-        'riskCategory': matched_rows[0]['Risk Category']
-    }
+            'category': row['Category'],
+            'productCategory': row['Category'],
+            'productName': row['Product'],
+            'riskCategory': row['Risk Category'],
+            'isStandaloneOD': is_standalone_od
+        }
 
-    else:
-        print("\nPolicy Extracted => OD:", od_year, "TP:", tp_year)
-        for _, row in enumerate(matched_rows):
-            remark = row.get("remark_clean", "")
-            #print("remark : ", remark)
-            od_y, tp_y = extract_years_from_remark(remark)
+    # ---------- MULTIPLE ROWS ----------
+    print("\nPolicy Extracted => OD:", od_year, "TP:", tp_year)
 
-            #print("\nChecking remark ->", remark)
-            #print("  Extracted:", od_y, tp_y)
+    for row in matched_rows:
+        remark = row.get("remark_clean", "")
+        is_standalone_od = row.get("is_standalone_od", False)
+        od_y, tp_y = extract_years_from_remark(remark)
 
-            # Match condition: remark-years == actual-policy-years
-            if (od_y == od_year) and (tp_y == tp_year):
-                print("  ✓ Selected by remark match:", row['Product'])
+        if is_standalone_od:
+            print("✓ Standalone OD policy detected")
+            if od_y == od_year:
                 return {
                     'category': row['Category'],
                     'productCategory': row['Category'],
                     'productName': row['Product'],
-                    'riskCategory': row['Risk Category']
+                    'riskCategory': row['Risk Category'],
+                    'isStandaloneOD': True
+                }
+        else:
+            if od_y == od_year and tp_y == tp_year:
+                return {
+                    'category': row['Category'],
+                    'productCategory': row['Category'],
+                    'productName': row['Product'],
+                    'riskCategory': row['Risk Category'],
+                    'isStandaloneOD': False
                 }
 
-        print("\n⚠ No remark match found → returning first match.")
-        first = matched_rows[0]
-        return {
-            'category': first['Category'],
-            'productCategory': first['Category'],
-            'productName': first['Product'],
-            'riskCategory': first['Risk Category'],
-        }
+    print("❌ No remark match found → returning blank")
+    return None
+
 
 
 def map_company_name(extracted_name: str, threshold: int = 80):
@@ -435,7 +518,9 @@ def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75
 
     # --- Normalize extracted values ---
     extracted_name = extracted_name.strip().upper()
+    print(extracted_name)
     extracted_model = (extracted_model or "").strip().upper()
+    print(extracted_model)
     model_tokens = set(extracted_model.split())
 
     # --- Common non-distinct words ---
@@ -444,6 +529,7 @@ def map_make_name(extracted_name: str, extracted_model: str, threshold: int = 75
     #print(f"Extracted tokens: {extracted_tokens}")
     for token in extracted_tokens:
         if token in df_make['Make'].unique():
+            print(token)
             #print(f"[DIRECT TOKEN MATCH] {token} → selected make")
             return token
 

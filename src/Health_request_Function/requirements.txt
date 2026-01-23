@@ -1,0 +1,6 @@
+PyMuPDF==1.26.0
+openpyxl
+pandas
+ujson
+numpy==1.26.4 
+rapidfuzz==3.9.0

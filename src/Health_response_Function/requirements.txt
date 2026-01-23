@@ -1,0 +1,7 @@
+numpy==1.26.4 
+rapidfuzz==3.9.0
+openpyxl
+pandas
+ujson
+langchain_aws
+PyMuPDF==1.26.0

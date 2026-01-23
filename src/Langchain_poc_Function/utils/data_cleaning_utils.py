@@ -1,7 +1,7 @@
 import math
 import numpy as np
 from datetime import datetime
-
+import re
 
 DATE_FIELDS = {
     "expiryDate",
@@ -78,10 +78,9 @@ def normalize_numeric_fields(data, parent_key="root"):
         # String numeric → Integer
         if isinstance(value, str):
             try:
-                num = float(value)
-                int_val = int(num)
-                #print(f"[NUMERIC] {key_path}: String '{value}' → Int {int_val}")
-                return int_val
+                cleaned = value.replace(",", "").strip()
+                num = float(cleaned)
+                return int(num)
             except ValueError:
                 return value
 
@@ -185,6 +184,88 @@ def format_date_fields(data):
         return [format_date_fields(i) for i in data]
     else:
         return data
+
+
+def extract_yom(value):
+    if value is None:
+        return None
+
+    text = str(value)
+
+    # find all 4-digit years
+    years = re.findall(r"\b(19[8-9]\d|20\d{2})\b", text)
+
+    # must be exactly ONE year
+    if len(years) != 1:
+        return None
+
+    year = int(years[0])
+    current_year = datetime.now().year
+
+    if 1980 <= year <= current_year + 1:
+        return year
+
+    return None
+        
+def extract_numeric_tokens(text, min_len=6):
+    # Match sequences of digits and commas
+    matches = re.findall(r'\d[\d,]*', text)
+    # Normalize: remove commas and filter by min_len
+    return set(n.replace(",", "") for n in matches if len(n.replace(",", "")) >= min_len)
+
+
+
+def resolve_sum_assured(model_val, full_text):
+    if not model_val:
+        return None
+
+    model_str = str(model_val)
+    text_numbers = extract_numeric_tokens(full_text)
+    print(text_numbers)
+
+    # 1️Exact match → accept
+    if model_str in text_numbers:
+        return int(model_str)
+
+    # 2️Explicit trailing ZERO removal
+
+    current = model_str
+    while current.endswith("0") and len(current) > 6:
+        current = current[:-1]  # Remove one trailing zero
+        if current in text_numbers:
+            print(f"✓ Found after removing trailing zeros: {current}")
+            return int(current)
+
+    # 3️ Trim last 1–2 digits (OCR/LLM noise)
+    for i in range(1, 3):
+        trimmed = model_str[:-i]
+        if len(trimmed) >= 6 and trimmed in text_numbers:
+            return int(trimmed)
+
+    # 4️Handle repeated last digit (e.g., 777 → 77)
+    if len(model_str) >= 3 and model_str[-1] == model_str[-2]:
+        trimmed = model_str[:-1]
+        if trimmed in text_numbers:
+            return int(trimmed)
+
+    # 5 FINAL: reject if nothing matches text
+    return None
+
+
+def validate_vehicle_cc_or_gvw(value):
+    if value is None:
+        return None
+
+    try:
+        value = int(value)
+    except (ValueError, TypeError):
+        return None
+
+    # CC or GVW realistic bounds
+    if 40 <= value <= 60000:
+        return value
+
+    return None
 
 # -------------------------------------------------
 #   Unified Cleanup Function

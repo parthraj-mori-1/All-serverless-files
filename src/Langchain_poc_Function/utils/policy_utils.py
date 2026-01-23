@@ -164,9 +164,10 @@ def process_policy_data(data):
         return data
 
     # Normalize seating capacity if available
-    for seat_key in  ["passanger", "seatingCapacity"]:
+    for seat_key in  ["seatingCapacity"]:
         if seat_key in data_section:
             data_section[seat_key] = normalize_seating_capacity(data_section[seat_key])
+    
 
     # Third-party tick logic
     sum_assured = str(data_section.get("sumAssured", "")).strip()
