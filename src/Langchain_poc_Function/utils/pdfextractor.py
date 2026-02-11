@@ -4,6 +4,8 @@ from typing import List, Dict, Tuple
 from collections import Counter
 import re
 from utils.text_extractor_utils import *
+
+
 class RobustPDFLayoutExtractor:
     """
     Handles insurance PDFs with varying structures:

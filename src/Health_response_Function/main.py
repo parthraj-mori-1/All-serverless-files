@@ -3,10 +3,12 @@ import boto3
 from langchain_aws.chat_models import ChatBedrock
 import json
 import re
+import pytz
 from botocore.exceptions import ClientError
 from utils.auth_utils import *
 from utils.data_cleaning_utils import *
 from utils.response_utils import *
+from utils.tracker import *
 
 
 def read_text_from_s3(bucket, key):
@@ -48,14 +50,16 @@ llm = ChatBedrock(
     temperature=0,
     model_kwargs={"max_tokens": 8000}
 )
-
+ist = pytz.timezone('Asia/Kolkata')
+TRACKING_BUCKET = 'landmark-policy-data'
+TRACKING_FILE_KEY = 'tracking/health_processing_records.xlsx'
 # Load from S3
 response = s3_client.get_object(Bucket='landmark-policy-data', Key='health1.json')
 json_data = response['Body'].read().decode('utf-8')
 data = json.loads(json_data)
 data_json_str = json.dumps(data)
 #print(data_json_str)
-
+ist = pytz.timezone('Asia/Kolkata')
 
 def lambda_handler(event, context):
     print("***********Process Initiated**********")
@@ -90,6 +94,16 @@ def lambda_handler(event, context):
 
     text = result
     # Extract company name using regex from metadata header only
+    start_time = re.search(r"starttime:\s*(.+)", text)
+    if start_time:
+        process_start = start_time.group(1).strip()
+        print(process_start)
+
+    policy_number = None
+    company = None
+    input_tokens = 0
+    output_tokens = 0
+
     metadata_section = re.search(
         r'DOCUMENT METADATA\s*={10,}\s*(.+?)\s*={10,}',
         text,
@@ -107,54 +121,82 @@ def lambda_handler(event, context):
     print("Retrieved company:", company)
     # Build prompt and invoke via LangChain ChatBedrock
     prompt_text = (f"""
-        You are an expert insurance document parser.
-        You are given the extracted text of a Health Insurance Policy document.
-        Given the content of a policy document, extract the following entities using the JSON schema given strictly. 
+        You are an expert insurance document parser.\n
+        You are given the extracted text of a Health Insurance Policy document.\n
+        Given the content of a policy document, extract the following entities using the JSON schema given strictly.\n 
         Follow all instructions exactly.\n\n
 
-        CORE INSTRUCTIONS:
-        1. Do not normalize or transform values—extract as written
-        2. Do not assume missing information—leave as null
-        3. Date Format: dd-MMM-yyyy
-        4. All missing values: null
+        CORE INSTRUCTIONS:\n
+        1. Do not normalize or transform values—extract as written\n
+        2. Do not assume missing information—leave as null\n
+        3. Do NOT guess, infer, or transform values.\n
+        4. Date Format: dd-MMM-yyyy for all date fields.\n
+        5. All missing values: null\n
 
-        INSURED DETAILS EXTRACTION:
-        - InsuredAnyMedicine: List all Pre-existing Diseases (PED) if mentioned; otherwise null
-        - InsuredMedicalRequire: "1" if PED exists, "0" if absent
-        - InsuredBP: "1" if mentioned/documented, "0" otherwise
-        - InsuredDiabetes: "1" if mentioned/documented, "0" otherwise
-        - InsuredMedicine: "1" if any medications referenced, "0" otherwise
-        - InsuredOperation: "1" if surgical history documented, "0" otherwise
+    ADDRESS EXTRACTION:
+    - Extract the address of the policy holder.
+    - The policy holder’s address may be labeled as Insured Address, Proposer Address, or similar variations.
+    - If the policy holder’s address is not explicitly mentioned, use the Correspondence Address or Mailing Address.\n
 
-        POSP (Point of Service Provider) DETAILS:
-        - Extract only if explicitly stated in document
-        - Leave null if not mentioned
+    INSURED DETAILS EXTRACTION:
+    - Extract insured details only from sections that clearly belong to insured members.
+    - Consider Pre-Existing Diseases (PED) only if they are explicitly mentioned for an insured person.
+
+    Field Rules:
+    - InsuredAnyMedicine:
+    Extract the listed Pre-Existing Diseases (PED) exactly as mentioned for the insured member.
+    If no PED is explicitly stated for the insured, return null.
+
+    - InsuredMedicalRequire:
+    Return "1" if any PED is explicitly documented for the insured member.
+    Return "0" if no insured-specific PED information is present.
+
+    - InsuredBP:
+    Return "1" only if Blood Pressure or Hypertension is explicitly mentioned under insured PED details.
+    Otherwise return "0".
+
+    - InsuredDiabetes:
+    Return "1" only if Diabetes (Type 1, Type 2, or unspecified) is explicitly mentioned under insured PED details.
+    Otherwise return "0".
+
+    - InsuredMedicine:
+    Return "1" only if any current or past medicines/medications are explicitly mentioned under insured PED details.
+    Otherwise return "0".
+
+    - InsuredOperation:
+    Return "1" only if any surgeries or operations are explicitly mentioned under insured PED details.
+    Otherwise return "0".
+
 
         TAX DETAILS:
-        - Sum all applicable taxes (CGST, SGST, UGST, GST, etc.)
-        - Report as single consolidated amounts for tax and percent
+        - Sum all applicable taxes (CGST, SGST, UGST, GST, etc.)\n
+        - Report as single consolidated amounts for tax and percent\n
 
-        CHEQUE/PAYMENT DETAILS (ChqAmount, ChqDate, ChqMode, ChqNo):
-        - Extract from payment, transaction, or receipt sections only
-        - ChqAmount: Numerical value
-        - ChqDate: dd-MMM-yyyy format
-        - ChqMode: Payment method as stated
+        CHEQUE/PAYMENT DETAILS (ChqAmount, ChqDate, ChqMode, ChqNo):\n
+        - Extract from payment, transaction, instrument , invoice or receipt details only\n
+        - ChqAmount: It is the Gross or the total premimum including taxes\n
+        - ChqDate: it is the payment or transaction or reciept date in dd-mmm-yyyy format.\n
+        - ChqMode: it is the mode of Payment\n
         - ChqNo: payment or transaction number\n
 
-        -IDV is the sumassured in the insurance\n
+        -IDV is the Base sum Insured or sum Insured.\n
+        -Code it is the intermidiary code.\n
+        -ExpiryDate it is the policy end date.\n
+        - Nominee Age is the persons age it given explicitly. Must NOT be a date or date-like string\n
 
         BUSINESSLOCKEDAT:
-        - For BusinessLockAt give the city of the policy serving or issuing office.\n
+        - Extract only the city from the “Business Address” section.
+        -The Business Address appears at the top of the document and must be used as the sole source.\n
 
-        PYPINSCOMPANY & PYPPOLICYNO:
-        - for PYPInsCompany give the previous policy company name else null.
-        - for PYPPolicyNo give previous policy number else null.
+        PYPINSCOMPANY & PYPPOLICYNO:\n
+        - for PYPInsCompany give the previous policy company name else null.\n
+        - for PYPPolicyNo give previous policy number else null.\n
 
 
-        Content of the policy document:
+        Content of the policy document:\n
         {text}
 
-        Follow this JSON schema exactly:
+        Follow this JSON schema exactly:\n
         {data_json_str}
         """
     )
@@ -162,7 +204,8 @@ def lambda_handler(event, context):
     ai_message = llm.invoke(prompt_text)
     result = getattr(ai_message, "content", str(ai_message)).strip()
     usage = ai_message.response_metadata.get("usage", {})
-    print(usage)
+    input_tokens = usage.get('prompt_tokens', 0)
+    output_tokens = usage.get('completion_tokens', 0)
     # Clean up markdown formatting if present
     if result.startswith("```"):
         result = result.replace("```json", "").replace("```", "").strip()
@@ -170,13 +213,26 @@ def lambda_handler(event, context):
     if not match:
         raise ValueError("No JSON object found in model response")
     result = match.group(0)
-    print(result)
+    #print(result)
     r1 = json.loads(result)
-    #print(r1)
+    print(r1)
     r1_clean = process_response_data(r1,text,company)
-    
+    policy_number =r1_clean['data'].get("PolicyNo", "N/A")
     print(r1_clean)
     final= json.dumps(r1_clean)
+
+    process_end = datetime.now(ist)
+    tracking_record = {
+        'date': process_start,
+        'start_time': process_start,
+        'end_time': process_end,
+        'policy_number': policy_number if policy_number else "N/A",
+        'company': company if company else "Unknown",
+        'input_tokens': input_tokens,
+        'output_tokens': output_tokens
+    }
+    
+    log_processing_to_excel(TRACKING_BUCKET, TRACKING_FILE_KEY, tracking_record)
 
     # Delete the file from S3
     try:

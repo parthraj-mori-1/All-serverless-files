@@ -162,41 +162,55 @@ def extract_text_from_pages(pdf_document, page_numbers):
 #     return '\n'.join(normalized_lines)
 
 
+def get_city_context(pdf_text, company):
+    """Find matching keyword and return 2 lines before + 2 lines after"""
 
+    keyword_map = {
+        "manipal": "policy servicing office",
+        "iffco": "policy servicing office",
+        "aditya": "policy issuing office",
+        "bajaj": "policy issuing office",
+        "care": "place of issue",
+        "hdfc": "issuing/servicing office",
+        "icici": "servicing branch name",
+        "liberty": "policy servicing office",
+        "niva": "servicing branch details",
+        "reliance": "policy issuing branch & address",
+        "star": "issuing office address",
+        "royal":"location"
+    }
 
-def get_city_context(pdf_text):
-    """Find first matching keyword and return 2 lines before + 2 lines after"""
-    keywords = [
-        'contact details for claims & policy servicing',
-        'correspondence address',
-        'policy issuing office'
-    ]
-    
     lines = pdf_text.split('\n')
-    
-    for keyword in keywords:
-        # Try multi-line matching first
-        for i in range(len(lines) - 1):
-            combined = (lines[i] + ' ' + lines[i+1]).lower()
-            # NORMALIZE: Remove extra spaces between characters
-            combined = re.sub(r'\s+', ' ', combined).strip()
-            
-            if keyword in combined:
-                start = max(0, i - 2)
-                end = min(len(lines), i + 4)
-                context_lines = lines[start:end]
-                return '\n'.join(context_lines)
-        
-        # Fallback: single line search with normalization
-        for i, line in enumerate(lines):
-            normalized_line = re.sub(r'\s+', ' ', line.lower()).strip()
-            if keyword in normalized_line:
-                start = max(0, i - 2)
-                end = min(len(lines), i + 3)
-                context_lines = lines[start:end]
-                return '\n'.join(context_lines)
-    
+    company_key = company.lower().strip() if company else None
+
+    keyword = keyword_map.get(company_key)
+    print(f"[INFO] Company: {company_key}, Keyword: {keyword}")
+
+    if not keyword:
+        return None
+
+    keyword = keyword.lower()
+
+    # Multi-line search
+    for i in range(len(lines) - 1):
+        combined = (lines[i] + ' ' + lines[i + 1]).lower()
+        combined = re.sub(r'\s+', ' ', combined).strip()
+
+        if keyword in combined:
+            start = max(0, i - 1)
+            end = min(len(lines), i + 10)
+            return '\n'.join(lines[start:end])
+
+    # Single-line fallback
+    for i, line in enumerate(lines):
+        normalized_line = re.sub(r'\s+', ' ', line.lower()).strip()
+        if keyword in normalized_line:
+            start = max(0, i - 1)
+            end = min(len(lines), i + 10)
+            return '\n'.join(lines[start:end])
+
     return None
+
 
 
 def extract_text_without_footer(pdf_document, page_numbers, footer_margin=100):

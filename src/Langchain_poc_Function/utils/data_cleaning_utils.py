@@ -55,6 +55,7 @@ def normalize_numeric_fields(data, parent_key="root"):
         "servicetaxamt",
         "servicetaxpercent",
         "sumassured",
+        "sparecar",
         "thirdparty",
         "totalod",
         "paowner",
@@ -266,7 +267,28 @@ def validate_vehicle_cc_or_gvw(value):
         return value
 
     return None
-
+def sanitize_all_fields(data):
+    """Remove newlines and extra whitespace from all string fields"""
+    if not isinstance(data, dict):
+        return data
+    
+    sanitized = {}
+    for key, value in data.items():
+        if isinstance(value, str):
+            # Remove newlines and normalize spaces
+            value = value.replace(',', ' ') 
+            value = value.replace('\n', ' ')          # newline
+            value = value.replace('\r', ' ')          # carriage return
+            value = ' '.join(value.split())           # normalize multiple spaces
+            sanitized[key] = value
+        elif isinstance(value, dict):
+            sanitized[key] = sanitize_all_fields(value)  # Recursive
+        elif isinstance(value, list):
+            sanitized[key] = [sanitize_all_fields(item) if isinstance(item, dict) else item for item in value]
+        else:
+            sanitized[key] = value
+    
+    return sanitized
 # -------------------------------------------------
 #   Unified Cleanup Function
 # -------------------------------------------------

@@ -290,7 +290,6 @@ def process_response_data(result, pdf_text, insurer_name, tp_context):
     model = r1['response']['data'].get('model')
     #print(make, model)
     policy_match = lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, od_year, tp_year)
-    print("policy_match : ",policy_match)
     if policy_match:
         r1['response']['data'].update(policy_match)
         r1['response']['category'] = policy_match.get('category', r1['response'].get('category'))
@@ -337,7 +336,6 @@ def process_response_data(result, pdf_text, insurer_name, tp_context):
             print("⚠ LLM TP failed or missing. Trying context-based TP fallback...")
 
             candidate_amounts = extract_amounts_from_context(tp_context)
-            print(candidate_amounts)
             print("TP candidates from context:", candidate_amounts)
 
             for amt in candidate_amounts:
@@ -462,13 +460,14 @@ def process_response_data(result, pdf_text, insurer_name, tp_context):
     # Clean and reassign
     r1['response']['data']['customerName'] = clean_customer_name(raw_name)
     r1_clean = clean_all_fields(r1_clean)
+    r1_clean = sanitize_all_fields(r1_clean)
     data_fields = r1_clean.get('response', {}).get('data', {})
     filled_fields = sum(
         1 for v in data_fields.values()
         if v not in [None, "", " ", "null", "na", "n/a", "NA", "N/A"]
     )
     r1_clean['response']['count'] = filled_fields
-    key = ["OD_Years", "TP_Years","basicthirdParty","customerpanNo","customerGstin"]
+    key = ["OD_Years", "TP_Years","basicthirdParty","customerpanNo","customerGstin","isStandaloneOD"]
     remove_keys_recursive(r1_clean, key)
 
     print(f"Filled data fields")

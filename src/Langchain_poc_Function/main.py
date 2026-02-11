@@ -1,12 +1,15 @@
 import base64
 import boto3
 import fitz
+from datetime import datetime
 from langchain_aws.chat_models import ChatBedrock
 import json
+import pytz
 from utils.response_utils import process_response_data
 from utils.auth_utils import *
 from utils.text_extractor_utils import *
 from utils.pdfextractor import *
+from utils.tracker import *
 import re
 
 # Initialize AWS clients
@@ -20,7 +23,9 @@ llm = ChatBedrock(
     temperature=0,
     model_kwargs={"max_tokens": 8000}
 )
-
+ist = pytz.timezone('Asia/Kolkata')
+TRACKING_BUCKET = 'landmark-policy-data'
+TRACKING_FILE_KEY = 'tracking/vehicle_processing_records.xlsx'
 # Load from S3
 response = s3_client.get_object(Bucket='landmark-policy-data', Key='json_format.json')
 json_data = response['Body'].read().decode('utf-8')
@@ -31,6 +36,11 @@ data_json_str = json.dumps(data)
 
 def lambda_handler(event, context):
     print("***********Process Initiated**********")
+    process_start = datetime.now(ist)
+    policy_number = None
+    company = None
+    input_tokens = 0
+    output_tokens = 0
     # Authentication
     if 'headers' not in event or 'Authorization' not in event['headers']:
         return {
@@ -82,10 +92,8 @@ def lambda_handler(event, context):
     print("Detected company:", company)
     print("policy pages:", pages_required)
     businesscity = get_city_context(pdf_text)
-    print(businesscity)
 
     tp_context = get_third_party_context(pdf_text, company)
-    print("______________",tp_context)
     # valid_pages = get_valid_pages(pages_required, pdf_document)
     # required_text = extract_text_without_footer(pdf_document, valid_pages)
 
@@ -104,19 +112,19 @@ def lambda_handler(event, context):
 
 
     # Write to S3 for debugging
-    s3_client.put_object(
-        Bucket='landmark-policy-data',
-        Key='debug/pdf_text.txt',
-        Body=pdf_text.encode('utf-8')
-    )
+    # s3_client.put_object(
+    #     Bucket='landmark-policy-data',
+    #     Key='debug/pdf_text.txt',
+    #     Body=pdf_text.encode('utf-8')
+    # )
 
-    s3_client.put_object(
-        Bucket='landmark-policy-data',
-        Key='debug/required_text.txt',
-        Body=required_text.encode('utf-8')
-    )
+    # s3_client.put_object(
+    #     Bucket='landmark-policy-data',
+    #     Key='debug/required_text.txt',
+    #     Body=required_text.encode('utf-8')
+    # )
 
-    print("Files written to S3 - debug folder")
+    # print("Files written to S3 - debug folder")
 
     # Build prompt and invoke via LangChain ChatBedrock
     prompt_text = (
@@ -126,7 +134,7 @@ def lambda_handler(event, context):
         "Follow all instructions exactly.\n\n"
 
         "Instructions:\n"
-        "• Do not normalize values.\n"
+        "•Do not normalize values.\n"
         "Do not assume values.\n"
         "• Format all dates as dd-MMM-yyyy.\n"
         "The text beside each key is ONLY a hint to help you search.\n"
@@ -138,7 +146,7 @@ def lambda_handler(event, context):
         "• Engine/Chassis often written together like: Engine/Chassis: FIRST = engineNumber, SECOND = chassisNumber.\n"
         "• Do not mix values from different sections.\n"
         "• Do not include Rs or other currency symbols.\n"
-        "• Convert all numeric values to integers.\n"
+        "• Strictly Convert all numeric values to integers.Do not include commas\n"
         "• Only output the extracted JSON in the given schema. No other text.\n"
         "• For pospName,pospPAN,pospAdhaar: Identify using the section 'POSP INFORMATION AKA PARTNER DETAILS'. "
         "• Distinguish properly between OD and third-party premiums.\n"
@@ -169,7 +177,8 @@ def lambda_handler(event, context):
         "  - Statutory amounts (1500000, 150000) unless they are actual premiums\n"
 
         "Rules for basicthirdParty: \n"
-        f"CRITICAL: Extract from this context only {tp_context}\n"
+        f"context for reference {tp_context}\n"
+        "CRITICAL: Extract the basic third party or liability premium\n"
         "• Year-wise breakup: If TP premiums are shown for Year 1, Year 2, Year 3, return ALL values as a list.\n"
         "• Single value: If only one TP premium is shown (not year-wise), return that single basic value.\n"
         "• SOURCE: ONLY extract from rows explicitly labeled 'Basic Prem.', 'Basic TP Premium', 'Basic Third Party Liability' ,'Basic Liability' in the Liability or third party Premium table.\n"
@@ -210,7 +219,10 @@ def lambda_handler(event, context):
         "    4. GSTIN address city (only if none of the above exist)\n"
         
         " Other liabilty premimum : any additional premimum for , paid drivers, cleaners, helpers etc.\n"
-        "GSTIN & PANNO : give the gstin and panno of customer if given else null."
+        "GSTIN & PANNO : give the gstin and panno of customer if given else null.\n"
+        "Rules for customerAddress:\n"
+            "- Extract the customer or the policy holder's address."
+            "- STRICTLY Do NOT extract from GSTIN address or business branch addresses."
 
         "Rules for OD_Years and TP_Years:\n"
         "- Determine years covered for Own Damage (OD) and Third Party (TP).\n"
@@ -235,7 +247,8 @@ def lambda_handler(event, context):
     ai_message = llm.invoke(prompt_text)
     result = getattr(ai_message, "content", str(ai_message)).strip()
     usage = ai_message.response_metadata.get("usage", {})
-    print(usage)
+    input_tokens = usage.get('prompt_tokens', 0)
+    output_tokens = usage.get('completion_tokens', 0)
     # Clean up markdown formatting if present
     if result.startswith("```"):
         result = result.replace("```json", "").replace("```", "").strip()
@@ -243,8 +256,13 @@ def lambda_handler(event, context):
     if not match:
         raise ValueError("No JSON object found in model response")
     result = match.group(0)
+    print(result)
+    result = re.sub(r'(?<=\d),(?=\d)', '', result)
     r1 = json.loads(result)
-    print(r1)
+    data = r1["response"]["data"]
+        
+    # Extract policy number
+    policy_number = data.get("policyNo", "N/A")
     
     data=r1["response"]["data"]
     if isinstance(data.get("basicthirdParty"), list):
@@ -307,9 +325,21 @@ def lambda_handler(event, context):
         for key in ["OD_Years", "TP_Years"]:
             r1_data.pop(key, None)
         r1_data["amount"]=r1_data["grossPremium"]
-    
     print(r1_clean)
     final= json.dumps(r1_clean)
+    print(final)
+    process_end = datetime.now(ist)
+    tracking_record = {
+        'date': process_start,
+        'start_time': process_start,
+        'end_time': process_end,
+        'policy_number': policy_number if policy_number else "N/A",
+        'company': company if company else "Unknown",
+        'input_tokens': input_tokens,
+        'output_tokens': output_tokens
+    }
+    
+    log_processing_to_excel(TRACKING_BUCKET, TRACKING_FILE_KEY, tracking_record)
     print("***********Process Completed**********")
                     
     return {

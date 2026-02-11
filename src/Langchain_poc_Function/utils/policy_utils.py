@@ -32,6 +32,7 @@ def extract_salutation_and_clean_name(data_section):
 
         # Remove salutation from name
         name = re.sub(salutation_patterns, "", name, flags=re.IGNORECASE).strip()
+        name = name.lstrip(".").strip()
 
     # Assign salutation only if empty
     if extracted_salutation:
@@ -119,7 +120,24 @@ def process_policy_data(data):
     def is_masked(value):
         if not isinstance(value, str):
             return False
-        return bool(re.search(r'[xX*]{2,}', value)) or "XXXX" in value.upper()
+
+        v = value.strip()
+
+        # Case 1: Block masking (XXXX, ****)
+        if re.search(r'[xX*]{2,}', v):
+            return True
+
+        # Case 2: Intermittent masking (i*s*r*n*e)
+        if re.search(r'(\w\*){2,}|\*(\w\*)+', v):
+            return True
+
+        # Case 3: Masked email local-part
+        if "@" in v:
+            local = v.split("@", 1)[0]
+            if "*" in local or re.search(r'[xX]{2,}', local):
+                return True
+
+        return False
 
     def clean_masked_fields(obj):
         if isinstance(obj, dict):

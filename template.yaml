@@ -96,3 +96,20 @@ Resources:
                 - "*"
 
 
+  DailyPolicyTrackerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Daily_policy_tracker_Function/
+      Timeout: 380
+      MemorySize: 2048
+      Policies:
+        - Statement:
+            - Sid: "S3ScopedAccess"
+              Effect: "Allow"
+              Action:
+                - "s3:GetObject"
+                - "s3:PutObject"
+              Resource:
+                - "arn:aws:s3:::landmark-policy-data/*"
+
+

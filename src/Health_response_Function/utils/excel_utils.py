@@ -4,7 +4,7 @@ import pandas as pd
 from rapidfuzz import process, fuzz
 import re
 import os
-from utils.category_utils import *
+from Keyword_mappings import aditya,bajaj,care,hdfc,icici,iffco,liberty,manipal,niva,reliance,royal,star
 
 
 s3_client = boto3.client("s3")
@@ -55,12 +55,12 @@ def normalize_text_for_matching(text):
     """
     # Convert to lowercase
     text = text.lower()
-    text = re.sub(r"[:\-]", " ", text) 
+    #text = re.sub(r"[:\-]", " ", text) 
     # Remove extra spaces, tabs, newlines
     text = ' '.join(text.split())
     return text
 
-def lookup_category_details(company, pdf_text, insured_count):
+def lookup_category_details(company, pdf_text, insured_count, plan_name, product_name):
 
     matching_sheet = find_sheet_by_name(company)
 
@@ -69,19 +69,30 @@ def lookup_category_details(company, pdf_text, insured_count):
 
     text = normalize_text_for_matching(pdf_text)
     company_functions = {
-        "care": extract_care_policy_details,
-        "liberty": extract_liberty_policy_details,
-        "reliance": extract_reliance_policy_details,
-        "manipal": extract_manipal_policy_details,
-        "niva":extract_niva_policy_details
+        "aditya": aditya.extract_aditya_policy_details,
+        "bajaj": bajaj.extract_bajaj_policy_details,
+        "care": care.extract_care_policy_details,
+        "hdfc": hdfc.extract_hdfc_policy_details,
+        "icici": icici.extract_icici_policy_details,
+        "iffco": iffco.extract_iffco_policy_details,
+        "liberty": liberty.extract_liberty_policy_details,
+        "manipal": manipal.extract_manipal_policy_details,
+        "niva": niva.extract_niva_policy_details,
+        "reliance": reliance.extract_reliance_policy_details,
+        "royal": royal.extract_royal_policy_details,
+        "star": star.extract_star_policy_details,
     }
+
     
     func = company_functions.get(company.lower())
     
     if func:
-        return func(text, df_sheet, insured_count)
-    else:
-        return None
+        if company.lower() == "aditya":
+            return func(text, df_sheet, insured_count, plan_name, product_name)
+        else:
+            return func(text, df_sheet, insured_count)
+
+    return None
 
 
 def map_company_name(extracted_name: str, threshold: int = 80):

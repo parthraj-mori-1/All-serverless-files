@@ -4,6 +4,46 @@ from datetime import datetime
 import re
 
 
+
+def extract_salutation_and_clean_name(data_section):
+    """
+    Extracts salutation from clientName and moves it to clientSalutation.
+    Also removes '*' and cleans spacing.
+    """
+
+    if not isinstance(data_section, dict):
+        print("not found")
+        return data_section
+
+    raw_name = data_section['data'].get("ClientName", "")
+    if not isinstance(raw_name, str) or raw_name.strip() == "":
+        print("not found")
+        return data_section
+
+    # Pattern matches salutations with or without dot
+    salutation_patterns = r"^(mr|mrs|miss|ms|m/s|shri|smt)\.?\s+"
+    
+    name = raw_name.replace("*", "").strip()
+    print(raw_name)
+
+    # Try to extract salutation
+    sal_match = re.match(salutation_patterns, name, re.IGNORECASE)
+    print(sal_match)
+    if sal_match:
+        # Keep salutation as it appears in original text (with original case/dots)
+        extracted_salutation = sal_match.group(0).strip()  # group(0) = full match
+        print(extracted_salutation)
+        if not data_section['data'].get("PersonalTitle"):
+            data_section['data']["PersonalTitle"] = extracted_salutation
+
+        # Remove salutation from name
+        name = re.sub(salutation_patterns, "", name, flags=re.IGNORECASE).strip()
+        print(name)
+    # Update cleaned name
+    data_section['data']["ClientName"] = name
+
+    return data_section
+
 def append_year_to_policy_no(data_section):
     import re
     
@@ -55,9 +95,6 @@ def append_year_to_policy_no(data_section):
 
     data_section["PolicyNo"] = final_policy_no
     return data_section
-
-
-
 
 
 def process_policy_data(data):
@@ -129,7 +166,7 @@ def remove_nulls(data):
             return True
         if isinstance(x, np.generic) and np.isnan(x):
             return True
-        if isinstance(x, str) and x.strip().lower() in ["", "na", "n/a", "null"]:
+        if isinstance(x, str) and x.strip().lower() in ["", "na", "n/a", "null","none","not mentioned","not specified","not available","not applicable"]:
             return True
         return False
 

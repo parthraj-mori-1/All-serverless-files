@@ -36,7 +36,6 @@ def lookup_region(city, df):
         return None
 
     city_clean = city.strip().lower()
-    print("Cleaned city:", city_clean)
 
     df['City_clean'] = df['City'].str.strip().str.lower()
     match = df[df['City_clean'] == city_clean]
@@ -192,7 +191,6 @@ def lookup_vehicle_details(tp_premium, df_tf_premium, df_tp_premium, od_year, tp
         if (len(tp_match)>1):
             for idx, row in tp_match.iterrows():
                 remark = row.get("remark_clean", "")
-                print("remark : ", remark)
                 od_y, tp_y = extract_years_from_remark(remark)
 
                 print("\nChecking remark ->", remark)
@@ -315,21 +313,28 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
 
     print(f"✓ Found {len(company_matches)} matching company rows")
 
-    # Step 2: Keyword match
+    # Step 2: Keyword match (prefer longer keywords)
     print("\nStep 2: Checking normalized keywords...")
+
+    company_matches = company_matches.copy()
+    company_matches["kw_len"] = company_matches["keyword_clean"].str.len()
+    company_matches = company_matches.sort_values("kw_len", ascending=False)
+
     matched_rows = []
 
     for _, row in company_matches.iterrows():
         keyword_norm = row['keyword_clean']
 
         if keyword_norm and keyword_norm in pdf_norm:
-            print(keyword_norm)
+            print("Matched:", keyword_norm)
             row = row.copy()
             row["is_standalone_od"] = (
-                "stand alone own damage" in keyword_norm or 
+                "stand alone own damage" in keyword_norm or
                 "standalone own damage" in keyword_norm
             )
             matched_rows.append(row)
+            break  # ⬅️ STOP after first (most specific) match
+
 
     if not matched_rows:
         print(" No keyword match found for matched company rows")

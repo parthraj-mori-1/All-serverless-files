@@ -3,6 +3,8 @@ import boto3
 import fitz
 import json
 import re
+import pytz
+from datetime import datetime
 from utils.auth_utils import *
 from utils.text_utils import *
 from utils.pdfextractor import *
@@ -12,7 +14,7 @@ from utils.pdfextractor import *
 s3_client = boto3.client("s3")
 # bedrock = boto3.client(service_name='bedrock', region_name='ap-south-1')
 
-
+ist = pytz.timezone('Asia/Kolkata')
 def lambda_handler(event, context):
     print("***********Process Initiated**********")
     # Authentication
@@ -64,7 +66,7 @@ def lambda_handler(event, context):
 
     print("Detected company:", company)
     print("policy pages:", pages_required)
-    businesscity = get_city_context(pdf_text)
+    businesscity = get_city_context(pdf_text,company)
     print(businesscity)
     # valid_pages = get_valid_pages(pages_required, pdf_document)
     # required_text = extract_text_without_footer(pdf_document, valid_pages)
@@ -83,10 +85,14 @@ def lambda_handler(event, context):
     # )
         # -------- Store extracted text to S3 --------
     # Add company and business city metadata at the top
-    metadata_header = f"""DOCUMENT METADATA
+    time=datetime.now(ist)
+    metadata_header = f"""
+    starttime: {time}
+    ================
+    DOCUMENT METADATA
     ================
     Company: {company}
-    BusinessLockedAt: {businesscity}
+    BusinessAddress: {businesscity}
     ================
 
     """

@@ -226,6 +226,7 @@ TP_KEYWORD_MAP = {
     ],
     "sbi":[
         "third party basic premium",
+        "third party premium",
         "basic third-party liability premium",
         "third party bodily injury",
         "basic tp",
@@ -237,13 +238,19 @@ TP_KEYWORD_MAP = {
     "icici":[
         "basic third party liability"
     ],
-    "default": [
+    "united": [
+        "basic-tp",
+        "basic tp",
+        "trailer tp"
+    ],
+        "default": [
         "basic third party liability",
         "third party liability",
         "basic tp premium",
         "basic tp",
-        "act liability"
+        "basic-tp"
     ]
+    
 
 }
 
@@ -260,8 +267,8 @@ def get_third_party_context(pdf_text, company_name):
     print(f"[INFO] Company key resolved as: {company_key}")
 
     positive_keywords = TP_KEYWORD_MAP.get(
-        company_key,
-        TP_KEYWORD_MAP["default"]
+    company_key,
+    TP_KEYWORD_MAP["default"]
     )
     print(f"[INFO] Positive keywords used: {positive_keywords}")
 
@@ -274,7 +281,7 @@ def get_third_party_context(pdf_text, company_name):
         "total basic premimum",
         "total basic liability premium"
     ]
-    print(f"[INFO] Negative keywords used (to be removed): {negative_keywords}")
+    #print(f"[INFO] Negative keywords used (to be removed): {negative_keywords}")
 
     lines = pdf_text.split('\n')
     collected_contexts = []
@@ -295,7 +302,7 @@ def get_third_party_context(pdf_text, company_name):
 
         matched_keywords = [pk for pk in positive_keywords if pk in normalized_line]
         if matched_keywords:
-            print(f"\n[MATCH] Line {i}: {line.strip()}")
+            #print(f"\n[MATCH] Line {i}: {line.strip()}")
             print(f"        Matched keywords: {matched_keywords}")
 
             start = max(0, i - 1)
