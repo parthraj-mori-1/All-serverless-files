@@ -74,74 +74,99 @@ def extract_icici_policy_details(extracted_text, company_df, insured_count):
 
     def check_keywords_3(row):
         kw3 = str(row['Keywords 3']).lower().strip()
+        print(f"  KW3 value: '{kw3}'")
 
-        # blank keywords → included but NOT a real match
         if not kw3 or kw3 == "nan":
-            print("Keywords 3 blank -> INCLUDED (low priority)")
-            return True, False
+            print("  → blank/nan → INCLUDED (low priority)")
+            return True, False, None
 
-        # ---------- PREVIOUS POLICY LOGIC ----------
         if "previous policy" in kw3:
-            for m in re.finditer(r"previous\s*policy", text_cleaned):
+            print("  → 'previous policy' keyword detected")
+            
+            matches = list(re.finditer(r"previous\s*policy", text_cleaned))
+            print(f"  → found {len(matches)} occurrence(s) in text")
+            
+            if not matches:
+                print("  → 'previous policy' NOT found in text → returning False")
+                return False, False, None
+
+            for m in matches:
                 chunk = text_cleaned[m.end(): m.end() + 200]
-                print(f"Previous policy chunk: {chunk}")
+                print(f"  → chunk after match: '{chunk}'")
 
-                # 🔴 PORT has highest priority
                 if re.search(r"portability\s*details", text_cleaned):
-                    row['POLICY TYPE'] = "PORT"
-                    print("Portability details found → PORT")
-                    return True, True
+                    print("  → PORT")
+                    return True, True, "PORT"
 
-                # 🔹 Check if number exists
-                number_match = re.search(
-                    r"(?!not\s+applicable|na\b|n/a\b)"
-                    r"(?=[a-zA-Z0-9\/\-]*\d)[a-zA-Z0-9\/\-]{4,}",
-                    chunk,
+                # ✅ Move past "number" label to get to the actual value
+                value_chunk = re.sub(r'^[\s\-:]*number[\s\-:]*', '', chunk.strip(), flags=re.IGNORECASE)
+                print(f"  → value chunk: '{value_chunk}'")
+
+                # 🟡 NA / Not Applicable → FRESH
+                na_match = re.search(
+                    r"^[\s\-:]*(?:na|n/a|not\s+applicable)\b",
+                    value_chunk,
                     re.IGNORECASE
                 )
+                print(f"  → NA match: {na_match}")
+                if na_match:
+                    print("  → FRESH")
+                    return True, True, "FRESH"
 
+                # 🟢 Actual policy number → RENEW
+                number_match = re.search(
+                    r"(?=[a-zA-Z0-9\/\-]*\d)[a-zA-Z0-9\/\-]{4,}",
+                    value_chunk[:100],
+                    re.IGNORECASE
+                )
+                print(f"  → Number match: {number_match}")
                 if number_match:
-                    print("Previous policy number found")
-                    return True, True
+                    print(f"  → RENEW: {number_match.group()}")
+                    return True, True, "RENEW"
 
-                if "not mention" in kw3:
-                    print("Previous policy header but NO number → MATCH")
-                    return True, True
+            if "not mention" in kw3:
+                print("  → 'not mention' fallback → INCLUDED")
+                return True, True, None
 
-            return False, False
+            print("  → no match found in any chunk → False")
+            return False, False, None
 
-        # ---------- FALLBACK DIRECT MATCH ----------
         kw3_cleaned = re.sub(r'[:\()[\]]', ' ', kw3)
         kw3_cleaned = ' '.join(kw3_cleaned.split())
-
+        print(f"  → fallback direct match: '{kw3_cleaned}' in text = {kw3_cleaned in text_cleaned}")
         if kw3_cleaned in text_cleaned:
-            print(f"Keyword '{kw3_cleaned}' matched directly")
-            return True, True
+            return True, True, None
 
-        return False, False
+        return False, False, None
 
 
-    df2[['__include__', '__kw3_matched__']] = df2.apply(
-        lambda r: pd.Series(check_keywords_3(r)),
-        axis=1
+    # Apply with 3 return values
+    df2[['__include__', '__kw3_matched__', '__resolved_policy_type__']] = df2.apply(
+        lambda r: pd.Series(check_keywords_3(r)), axis=1
     )
 
-    df3 = df2[df2['__include__']]
-    print(f"STEP 3 RESULT ROWS: {len(df3)}")
+    df3 = df2[df2['__include__']].copy()
+    print(f"df3 after __include__ filter: {len(df3)} rows")
 
     if df3.empty:
+        print("⚠️ df3 empty after include filter")
         return None
 
-    # Priority:
-    # 1️⃣ Real keyword match
-    # 2️⃣ POLICY TYPE priority
+    mask = df3['__resolved_policy_type__'].notna()
+    df3.loc[mask, 'POLICY TYPE'] = df3.loc[mask, '__resolved_policy_type__']
+    print(f"df3 after policy type override: {len(df3)} rows")
+
     priority_map = {'PORT': 3, 'RENEW': 2, 'FRESH': 1}
     df3['__policy_rank__'] = df3['POLICY TYPE'].map(priority_map).fillna(0)
-
     df3 = df3.sort_values(
         by=['__kw3_matched__', '__policy_rank__'],
         ascending=[False, False]
     )
+    print(f"df3 after sort: {len(df3)} rows")
+
+    if df3.empty:
+        print("⚠️ df3 empty after sort")
+        return None
 
     row = df3.iloc[0]
     print("✅ ICICI POLICY SELECTED")

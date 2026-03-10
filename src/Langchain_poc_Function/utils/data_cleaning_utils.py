@@ -208,7 +208,7 @@ def extract_yom(value):
 
     return None
         
-def extract_numeric_tokens(text, min_len=6):
+def extract_numeric_tokens(text, min_len=4):
     # Match sequences of digits and commas
     matches = re.findall(r'\d[\d,]*', text)
     # Normalize: remove commas and filter by min_len

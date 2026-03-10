@@ -427,30 +427,25 @@ def extract_pdf_robust(file_content,
 
 def normalize_pdf_text(pdf_text):
     """
-    Minimal normalization - only fix character-level spacing
-    Preserves intentional spaces from sort=True
-    
-    Args:
-        pdf_text: Extracted text from PDF
-    
-    Returns:
-        Normalized text
+    Minimal normalization - fix ONLY character-level spacing for alphabets.
+    Do NOT touch numeric table alignment.
     """
     lines = pdf_text.split('\n')
     normalized_lines = []
-    
+
     for line in lines:
-        # ONLY fix character-level spacing: P o l i c y -> Policy
-        # Pattern: single char, space, single char, space, single char
-        if re.search(r'\b\w\s+\w\s+\w', line):
-            # Remove spaces between single characters only
-            normalized = re.sub(r'(\w)\s+(?=\w\s|\w$)', r'\1', line)
+        # Fix only alphabet-level spaced words like: P o l i c y
+        if re.search(r'\b[A-Za-z](?:\s+[A-Za-z]){2,}\b', line):
+            normalized = re.sub(
+                r'\b([A-Za-z])(?:\s+([A-Za-z]))+\b',
+                lambda m: m.group(0).replace(" ", ""),
+                line
+            )
         else:
-            # Don't collapse spaces - preserve column alignment
             normalized = line
-        
-        normalized_lines.append(normalized.rstrip())  # Only strip right side
-    
+
+        normalized_lines.append(normalized.rstrip())
+
     return '\n'.join(normalized_lines)
 
 # ============================================================================

@@ -133,10 +133,11 @@ def lambda_handler(event, context):
         4. Date Format: dd-MMM-yyyy for all date fields.\n
         5. All missing values: null\n
 
-    ADDRESS EXTRACTION:
+    CLIENT ADDRESS EXTRACTION:
     - Extract the address of the policy holder.
     - The policy holder’s address may be labeled as Insured Address, Proposer Address, or similar variations.
     - If the policy holder’s address is not explicitly mentioned, use the Correspondence Address or Mailing Address.\n
+    
 
     INSURED DETAILS EXTRACTION:
     - Extract insured details only from sections that clearly belong to insured members.
@@ -174,19 +175,20 @@ def lambda_handler(event, context):
 
         CHEQUE/PAYMENT DETAILS (ChqAmount, ChqDate, ChqMode, ChqNo):\n
         - Extract from payment, transaction, instrument , invoice or receipt details only\n
+        - Extract only if explicitly given. Do not infer or guess.\n
         - ChqAmount: It is the Gross or the total premimum including taxes\n
         - ChqDate: it is the payment or transaction or reciept date in dd-mmm-yyyy format.\n
-        - ChqMode: it is the mode of Payment\n
+        - ChqMode: it is the mode of Payment.Extract ChqMode ONLY if explicitly labeled as:"Mode of Payment", "Payment Mode", "Instrument Type", "Transaction Mode",etc.\n
         - ChqNo: payment or transaction number\n
 
         -IDV is the Base sum Insured or sum Insured.\n
         -Code it is the intermidiary code.\n
         -ExpiryDate it is the policy end date.\n
-        - Nominee Age is the persons age it given explicitly. Must NOT be a date or date-like string\n
+        - Nominee Age is the persons age if given explicitly. Must NOT be a date or date-like string\n
 
-        BUSINESSLOCKEDAT:
-        - Extract only the city from the “Business Address” section.
-        -The Business Address appears at the top of the document and must be used as the sole source.\n
+        POLICY ISSUING CITY/POLICY SERVICING CITY/PLACE OF SUPPLY:
+        - Strictly Extract only the city name in these values.
+        - DO NOT give complete addresses or the pincodes or anything appeneded with the city.\n
 
         PYPINSCOMPANY & PYPPOLICYNO:\n
         - for PYPInsCompany give the previous policy company name else null.\n

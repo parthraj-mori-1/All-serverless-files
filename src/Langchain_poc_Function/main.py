@@ -1,6 +1,7 @@
 import base64
 import boto3
 import fitz
+from json_repair import repair_json
 from datetime import datetime
 from langchain_aws.chat_models import ChatBedrock
 import json
@@ -71,19 +72,28 @@ def lambda_handler(event, context):
     for page in pdf_document:
         
         # Get text with layout preserved
-        text = page.get_text("text", sort=True)  # sort=True helps with reading order
+        #text = page.get_text("text", sort=True)  # sort=True helps with reading order
         
-        # Alternative: Use "dict" mode for more structure
-        # blocks = page.get_text("dict")["blocks"]
-        # This gives you x,y coordinates and you can reconstruct layout
-        
-        page_texts.append(text)
-    
-        pdf_text="\n\n=== PAGE BREAK ===\n\n".join(page_texts)
+        page_dict = page.get_text("dict")
+        blocks = page_dict["blocks"]
+
+        page_text = ""
+
+        for block in blocks:
+            if block["type"] == 0:  # text block
+                for line in block["lines"]:
+                    for span in line["spans"]:
+                        page_text += span["text"]
+                    page_text += "\n"
+                page_text += "\n"
+
+        page_texts.append(page_text)
+
+        pdf_raw_text="\n\n=== PAGE BREAK ===\n\n".join(page_texts)
 
 
     
-    company, pages_required = detect_company_from_text(pdf_text, df_tf_page)
+    company, pages_required = detect_company_from_text(pdf_raw_text, df_tf_page)
 
     # Step 2: Fallback to header-based detection
     if not company:
@@ -91,9 +101,9 @@ def lambda_handler(event, context):
 
     print("Detected company:", company)
     print("policy pages:", pages_required)
-    businesscity = get_city_context(pdf_text)
+    # businesscity = get_city_context(pdf_text)
 
-    tp_context = get_third_party_context(pdf_text, company)
+    # tp_context = get_third_party_context(pdf_text, company)
     # valid_pages = get_valid_pages(pages_required, pdf_document)
     # required_text = extract_text_without_footer(pdf_document, valid_pages)
 
@@ -109,7 +119,9 @@ def lambda_handler(event, context):
         remove_headers=False,         # Remove repeating headers/footers 
         min_occurrences=2            # Line must repeat 2+ times to be removed
     )
+    businesscity = get_city_context(required_text)
 
+    tp_context = get_third_party_context(required_text, company)
 
     # Write to S3 for debugging
     # s3_client.put_object(
@@ -148,16 +160,17 @@ def lambda_handler(event, context):
         "• Do not include Rs or other currency symbols.\n"
         "• Strictly Convert all numeric values to integers.Do not include commas\n"
         "• Only output the extracted JSON in the given schema. No other text.\n"
-        "• For pospName,pospPAN,pospAdhaar: Identify using the section 'POSP INFORMATION AKA PARTNER DETAILS'. "
-        "• Distinguish properly between OD and third-party premiums.\n"
         "• 'passanger'= premimum for passenger"
         "• For 'vehicleCCOrGVW': If the Vehicle is Commercial then give GVW else give CC. Give just the numeric value strictly dont give the suffix like 'CC'or 'KG'etc.\n\n"
         "• EXCLUDE any numeric value that appears on the same line or adjacent lines with any of these keywords (case-insensitive): cng, lpg, kit, accessory, accessories, liability kit, cng/lpg, retrofit, cylinder"
         "• When in doubt, prefer to EXCLUDE a value rather than incorrectly include an accessory charge."
+        "• Distinguish properly between OD and third-party premiums.\n"
+        "• sumAssured: it is the vehicle IDV\n"
 
-        "Rules for Add-ons:\n"
-        "For each addon field below, follow these exact rules — do NOT guess or infer. Only set values when a clear, explicit match exists in the policy text. If no explicit match is found, set null.\n\n"
-        "sumAssured: it is the vehicle IDV\n"
+        "Rules for POSP INFORMATION \n"
+        "• For POSP name, pan, Aadhar Extract these values only if given explicitly with the header as POSP Details in the text do not infer it.\n"
+        "• POSP name cannot be Landmark unless explicitly mentioned under the POSP\n"
+        "• DO NOT consider Landmark as POSP if given as Agent or Broker or Partner\n" 
 
         "Rules for payment related details:\n"
         "• chequeDate: extract from labels such as \"Cheque Date\", \"Instrument Date\", or \"Transaction Date\" or \"Receipt Date\"."
@@ -166,7 +179,7 @@ def lambda_handler(event, context):
 
         "Rules for paOwner:\n"
         "CRITICAL: Extract ALL numeric premium values for 'PA cover – Owner Driver' or 'PA to Owner Driver'.\n"
-        "• Year-wise breakup: If premiums are shown for Year 1, Year 2, Year 3 (e.g., 500, 500, 500), return ALL values as a list.\n"
+        "• Year-wise breakup: If premiums are shown for multiple years (e.g., 500, 500, 500), return ALL values as a list.\n"
         "• Single value: If only one premium amount is shown (not year-wise), return that single value.\n"
         "• Key point: Multiple identical values mean year-wise breakup, NOT duplication. Return all of them.\n"
         "• Set paOwner = null if the cover shows: 'No', '0', 'Not Opted', 'NA', blank, or missing.\n"
@@ -177,8 +190,8 @@ def lambda_handler(event, context):
         "  - Statutory amounts (1500000, 150000) unless they are actual premiums\n"
 
         "Rules for basicthirdParty: \n"
-        f"context for reference {tp_context}\n"
-        "CRITICAL: Extract the basic third party or liability premium\n"
+        #f"context for reference {tp_context}\n"
+        "CRITICAL: Extract the basic third party or basic liability premium\n"
         "• Year-wise breakup: If TP premiums are shown for Year 1, Year 2, Year 3, return ALL values as a list.\n"
         "• Single value: If only one TP premium is shown (not year-wise), return that single basic value.\n"
         "• SOURCE: ONLY extract from rows explicitly labeled 'Basic Prem.', 'Basic TP Premium', 'Basic Third Party Liability' ,'Basic Liability' in the Liability or third party Premium table.\n"
@@ -186,7 +199,7 @@ def lambda_handler(event, context):
         "  - Proposal transcripts, questionnaires, underwriting questions\n"
         "  - Narrative text mentioning 'Premium for Liability coverage'\n"
         "• STRICTLY EXCLUDE any row containing:- 'Paid Driver', 'Commercial', 'Use of'\n"
-        "  EXCLUDE - 'Total' , 'TP Total', 'Total Rounded Off'\n"
+        "• STRICTLY EXCLUDE - 'Total liability premium','Total' , 'TP Total', 'Total Rounded Off'\n"
 
         "Rules for boolean addon fields (addonConsumable, addonEmergencyTransport, addonEngineProtector, addonKeyCover, addonNCBProtector, addonPersonalBelongings, addonR2I, addonRSA, addonTyreCover):\n"
         "- Set the field to \"YES\" only if the policy text contains the addon name (exact or case-insensitive) AND either:\n"
@@ -219,7 +232,11 @@ def lambda_handler(event, context):
         "    4. GSTIN address city (only if none of the above exist)\n"
         
         " Other liabilty premimum : any additional premimum for , paid drivers, cleaners, helpers etc.\n"
-        "GSTIN & PANNO : give the gstin and panno of customer if given else null.\n"
+        
+        "Rules for customerGstin and customerPanNo:\n"
+        "• Extract ONLY if there is an explicit mention of these values as customer details.\n"
+        "• Do not extract any companies or branches gstin or pan."
+
         "Rules for customerAddress:\n"
             "- Extract the customer or the policy holder's address."
             "- STRICTLY Do NOT extract from GSTIN address or business branch addresses."
@@ -256,11 +273,20 @@ def lambda_handler(event, context):
     if not match:
         raise ValueError("No JSON object found in model response")
     result = match.group(0)
-    print(result)
+    result = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', result)
     result = re.sub(r'(?<=\d),(?=\d)', '', result)
-    r1 = json.loads(result)
+    # result = re.sub(
+    #     r'(?<=: ")(.+?)(?="[,\n}])',
+    #     lambda m: m.group(0).replace('"', '\\"') if '"' in m.group(0) else m.group(0),
+    #     result, flags=re.DOTALL
+    # )
+    
+    print(result)
+    try:
+        r1 = json.loads(result)
+    except json.JSONDecodeError:
+        r1 = json.loads(repair_json(result))
     data = r1["response"]["data"]
-        
     # Extract policy number
     policy_number = data.get("policyNo", "N/A")
     
@@ -319,7 +345,7 @@ def lambda_handler(event, context):
             r1["response"]["data"]["paOwner"]= sum(float(x) for x in data["paOwner"])
         elif len(data["paOwner"])==0:
             r1["response"]["data"]["paOwner"]= ""
-    r1_clean = process_response_data(r1,pdf_text,company,tp_context)
+    r1_clean = process_response_data(r1,pdf_raw_text,required_text,file_content,company,tp_context)
     if r1_clean.get("response").get("data"):
         r1_data=r1_clean.get("response").get("data")
         for key in ["OD_Years", "TP_Years"]:

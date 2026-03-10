@@ -89,6 +89,21 @@ def extract_aditya_policy_details(extracted_text, company_df, insured_count, pla
 
             return False
 
+        if "refer product only" in kw2:
+            keyword_cleaned = re.sub(r"\[\s*refer\s*product\s*only\s*\]","",kw2,flags=re.IGNORECASE)
+
+            # normalize keyword
+            keyword_cleaned = re.sub(r'[:\()[\]]', ' ', keyword_cleaned)
+            keyword_cleaned = ' '.join(keyword_cleaned.split()).lower() 
+            print(f"Refer product logic -> {keyword_cleaned}")
+
+            for m in re.finditer(r'product\s*name', text_cleaned):
+                chunk = text_cleaned[m.start(): m.start() + 50]
+                if keyword_cleaned in chunk:
+                    return True
+
+            return False
+
         # ---------- fallback ----------
         match = kw2 in text_cleaned
         print(f"Direct risk match '{risk_cleaned}' -> {match}")
@@ -142,10 +157,15 @@ def extract_aditya_policy_details(extracted_text, company_df, insured_count, pla
     # ---------- FINAL ----------
     row = df3.iloc[0]
     print("✅ ADITYA POLICY SELECTED")
+    row_category = str(row['Category']).upper()
+    if row_category == "INDIVIDUAL" and insured_count > 1:
+        category= "MULTI INDIVIDUAL"
+    else:
+        category = str(row['Category']).upper()
 
     return {
         "Product": row['Product'],
-        "Category": row['Category'],
+        "Category": category,
         "subCategory": row['Risk Category '],
         "ProposalType": row['POLICY TYPE']
     }

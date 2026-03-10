@@ -52,29 +52,49 @@ def lookup_region(city, df):
 def extract_years_from_remark(remark):
 
     text = str(remark).lower()
+    print("\n===== DEBUG START (ORIGINAL) =====")
+    print("Input Text:", text)
 
     od_year = None
     tp_year = None
 
-    od_match = re.search(
-        r'(?:od policy period|own damage)[^0-9]*(\d+)\s*year',
-        text
-    )
+    # ----- OD MATCH -----
+    od_pattern = r'(?:od policy period|own damage)[^0-9]*(\d+)\s*year'
+    print("OD Pattern:", od_pattern)
+
+    od_match = re.search(od_pattern, text)
+    print("OD Match Object:", od_match)
+
     if od_match:
+        print("OD Matched Value:", od_match.group(1))
         od_year = int(od_match.group(1))
+    else:
+        print("OD Not Matched")
 
     if "od policy period not" in text:
+        print("OD explicitly marked as NOT showing")
         od_year = None
 
-    tp_match = re.search(
-        r'(?:tp policy|tp)[^0-9]*(\d+)\s*year',
-        text
-    )
+    # ----- TP MATCH -----
+    tp_pattern = r'(?:tp policy|tp)[^0-9]*(\d+)\s*year'
+    print("TP Pattern:", tp_pattern)
+
+    tp_match = re.search(tp_pattern, text)
+    print("TP Match Object:", tp_match)
+
     if tp_match:
+        print("TP Matched Value:", tp_match.group(1))
         tp_year = int(tp_match.group(1))
+    else:
+        print("TP Not Matched")
 
     if "tp not" in text:
+        print("TP explicitly marked as NOT showing")
         tp_year = None
+
+    print("Final OD Year:", od_year)
+    print("Final TP Year:", tp_year)
+    print("===== DEBUG END =====\n")
 
     return od_year, tp_year
 
@@ -287,6 +307,11 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
         return None
 
     pdf_norm = normalize_keyword(pdf_text)
+    #insurer_name_lower = insurer_name.strip().lower()
+    if "zurich" in insurer_name.lower():
+        insurer_name = "zurich"
+    elif "new india" in insurer_name.lower():
+        insurer_name = "new india"
     insurer_name_lower = insurer_name.strip().lower()
 
     df_od_policy['keyword_clean'] = (
@@ -333,7 +358,6 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
                 "standalone own damage" in keyword_norm
             )
             matched_rows.append(row)
-            break  # ⬅️ STOP after first (most specific) match
 
 
     if not matched_rows:
@@ -377,6 +401,18 @@ def lookup_policy_by_keyword_and_company(pdf_text, insurer_name, df_od_policy, o
             'riskCategory': row['Risk Category'],
             'isStandaloneOD': is_standalone_od
         }
+    # If multiple rows but all have empty remark → return first match
+    if len(matched_rows) > 1:
+        if all(not row.get("remark_clean", "") for row in matched_rows):
+            print("⚠️ Multiple matches but no remarks in any row → returning first match")
+            row = matched_rows[0]
+            return {
+                'category': row['Category'],
+                'productCategory': row['Category'],
+                'productName': row['Product'],
+                'riskCategory': row['Risk Category'],
+                'isStandaloneOD': row.get("is_standalone_od", False)
+            }
 
     # ---------- MULTIPLE ROWS ----------
     print("\nPolicy Extracted => OD:", od_year, "TP:", tp_year)
@@ -430,7 +466,7 @@ def map_company_name(extracted_name: str, threshold: int = 80):
     df_ins['InsCompanyName'] = (
         df_ins['InsCompanyName']
         .astype(str)
-        .str.replace(r"[^A-Za-z0-9 ]", " ", regex=True)
+        .str.replace(r"[^A-Za-z0-9() ]", " ", regex=True)
         .str.replace(r"\s+", " ", regex=True)
         .str.strip()
         .str.upper()

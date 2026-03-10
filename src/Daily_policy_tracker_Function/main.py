@@ -7,13 +7,17 @@ from datetime import datetime
 s3 = boto3.client("s3")
 BUCKET = "landmark-policy-data"
 
-def read_excel(key):
+def read_excel_all_sheets_flat(key):
     obj = s3.get_object(Bucket=BUCKET, Key=key)
-    return pd.read_excel(BytesIO(obj["Body"].read()))
+    sheets = pd.read_excel(BytesIO(obj["Body"].read()), sheet_name=None)
 
+    # Merge all sheets into one dataframe
+    combined_df = pd.concat(sheets.values(), ignore_index=True)
+
+    return combined_df
 def lambda_handler(event, context):
-    vehicle_df = read_excel("tracking/vehicle_processing_records.xlsx")
-    health_df = read_excel("tracking/health_processing_records.xlsx")
+    vehicle_df = read_excel_all_sheets_flat("tracking/vehicle_processing_records.xlsx")
+    health_df = read_excel_all_sheets_flat("tracking/health_processing_records.xlsx")
 
     vehicle_df = vehicle_df.where(pd.notnull(vehicle_df), None)
     health_df = health_df.where(pd.notnull(health_df), None)

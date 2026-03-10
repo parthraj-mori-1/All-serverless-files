@@ -2,6 +2,7 @@ from utils.excel_utils import *
 from utils.policy_utils import *
 from utils.data_cleaning_utils import *
 from utils.text_extractor_utils import *
+from utils.recovery_utils import *
 import json
 import re
 import copy
@@ -64,40 +65,68 @@ def validate_gstin(gstin):
 
 from collections import Counter
 
-def filter_customer_gstin(candidate_gstin, full_text, max_allowed_occurrence=1):
+def filter_customer_gstin(candidate_gstin, candidate_pan, full_text, max_allowed_occurrence=1):
     """
-    Accept GSTIN only if:
-    - It exists in the document text
-    - It does not repeat more than allowed (to avoid insurer GSTIN)
+    Validate GSTIN and PAN independently.
+    Return whichever is valid.
+    Always returns 2 values.
     """
-    if not candidate_gstin or not full_text:
-        return ""
 
-    gstin = candidate_gstin.upper()
+    if not full_text:
+        return "", ""
+
     text = full_text.upper()
 
-    occurrences = text.count(gstin)
+    valid_gstin = ""
+    valid_pan = ""
 
-    # Not present in document → reject
-    if occurrences == 0:
-        return ""
+    # Validate GSTIN
+    if candidate_gstin:
+        gstin = candidate_gstin.strip().upper()
+        gstin_count = text.count(gstin)
 
-    # Repeated → likely insurer/company GSTIN → reject
-    if occurrences > max_allowed_occurrence:
-        return ""
+        if 0 < gstin_count <= max_allowed_occurrence:
+            valid_gstin = candidate_gstin
 
-    return candidate_gstin
+    # Validate PAN
+    if candidate_pan:
+        pan = candidate_pan.strip().upper()
+        pan_count = text.count(pan)
 
+        if 0 < pan_count <= max_allowed_occurrence:
+            valid_pan = candidate_pan
 
-def validate_and_fix(engine, chassis, vehicle_number=None, yom=None):
-    VIN_REGEX = r'^[A-HJ-NPR-Z0-9]{17}$'
-    ENGINE_REGEX = r'^[A-Z0-9\-\/\.]{6,20}$'
+    return valid_gstin, valid_pan
+
+def validate_and_fix(engine, chassis, insurer_name, pdf_text, pdf_bytes,product_category, vehicle_number=None, yom=None):
+#def validate_and_fix(engine, chassis, insurer_name, pdf_text,product_category, vehicle_number=None, yom=None):
+    VIN_REGEX = r'^[A-HJ-NPR-Z0-9]{17}$' 
+    ENGINE_REGEX = r'^[A-Z0-9\-\/\.]{6,30}$'
     # Indian vehicle number pattern: XX00XX0000 or XX-00-XX-0000
-    VEHICLE_NUMBER_REGEX = r'^[A-Z]{2}[0-9]{2}[A-Z]{1,2}[0-9]{4}$'
-    
-    engine = engine.upper() if engine else None
-    chassis = chassis.upper() if chassis else None
-    vehicle_number = vehicle_number.upper().replace('-', '').replace(' ', '') if vehicle_number else None
+    VEHICLE_NUMBER_REGEX = r'^[A-Z]{2}[0-9]{2}[A-Z]{1,3}[0-9]{4}$'
+    if insurer_name.lower() in ["go digit","shriram","oriental","tata","liberty"]:
+        page_index= find_relevant_page_from_text(pdf_text,engine,chassis)
+        image_base64 = render_page_image(pdf_bytes, page_index, insurer_name)
+
+        result = call_mistral(image_base64)
+         #result = json.loads(raw_output)
+        print(result)
+        engine=result["EngineNumber"]
+        chassis=result["ChassisNumber"]
+        vehicle_number=result["VehicleNumber"]
+
+    engine = engine.upper().replace(" ", "") if engine else None
+    chassis = chassis.upper().replace(" ", "") if chassis else None
+    if vehicle_number:
+        vn_clean = vehicle_number.upper().strip()
+        if vn_clean in ["NEW", "NEW VEHICLE", "NEWVEHICLE"]:
+            vehicle_number = "NEW"
+        else:
+            vn_clean = vn_clean.split('&')[0].strip()
+            vehicle_number = vn_clean.replace('-', '').replace(' ', '')
+    else:
+        vehicle_number = None
+
     print(engine,chassis,vehicle_number)
     engine_matches_vin = bool(engine and re.match(VIN_REGEX, engine))
     chassis_matches_vin = bool(chassis and re.match(VIN_REGEX, chassis))
@@ -105,6 +134,15 @@ def validate_and_fix(engine, chassis, vehicle_number=None, yom=None):
     engine_matches_engine = bool(
         engine and re.match(ENGINE_REGEX, engine) and not engine_matches_vin
     )
+    print(engine_matches_engine)
+    if insurer_name and insurer_name.lower() == "zurich kotak" and engine and chassis:
+        print("Zurich engine check")
+        engine = zurich_recover_value(pdf_text, engine, "engine")
+        chassis = zurich_recover_value(pdf_text, chassis, "vin")
+    # if insurer_name and insurer_name.lower() == "liberty" and engine and chassis:
+    #     print("liberty engine check")
+    #     engine = liberty_recover_value(pdf_text, engine, "engine")
+    #     chassis = liberty_recover_value(pdf_text, chassis, "vin")
     chassis_matches_engine = bool(
         chassis and re.match(ENGINE_REGEX, chassis) and not chassis_matches_vin
     )
@@ -112,13 +150,17 @@ def validate_and_fix(engine, chassis, vehicle_number=None, yom=None):
     # Vehicle number validation
     vehicle_number_matches = bool(vehicle_number and re.match(VEHICLE_NUMBER_REGEX, vehicle_number))
     vehicle_number_matches_engine = bool(
-        vehicle_number and re.match(ENGINE_REGEX, vehicle_number) and not vehicle_number_matches
+        vehicle_number
+        and vehicle_number != "NEW"
+        and re.match(ENGINE_REGEX, vehicle_number)
+        and not vehicle_number_matches
     )
-    print("test:",vehicle_number_matches_engine)
+
+    print("test:",vehicle_number_matches)
     # Handle YOM 2026 case - vehicle should be marked as 'NEW'
     print(vehicle_number)
         # Check if vehicle_number was swapped with engine
-    if vehicle_number_matches_engine:
+    if vehicle_number_matches_engine and vehicle_number != "NEW":
         if not engine:
             # LLM probably swapped it - move to engine
             engine = vehicle_number
@@ -144,6 +186,14 @@ def validate_and_fix(engine, chassis, vehicle_number=None, yom=None):
     else:
         vehicle_number_status = None
         #print(vehicle_number)
+    if (
+        insurer_name
+        and insurer_name.lower() == "oriental"
+        and str(yom) == "2025"
+        and (vehicle_number is None or not vehicle_number_matches)
+        and product_category in ["PRIVATE - 1 YEAR OD AND 3 YEAR TP","PRIVATE - 3 YEAR OD AND 3 YEAR TP","PRIVATE - 1 YEAR OD AND 5 YEAR TP","PRIVATE - 5 YEAR OD AND 5 YEAR TP"]  # adjust as needed
+    ):
+        vehicle_number = "NEW"
 
     # Case 0
     if engine and chassis and engine == chassis:
@@ -255,7 +305,8 @@ def merge_model_into_full(full_json, model_json):
             full_json[key]=value
     return full_json
 
-def process_response_data(result, pdf_text, insurer_name, tp_context):
+def process_response_data(result,pdf_raw_text, pdf_text, pdf_byte, insurer_name, tp_context):
+#def process_response_data(result,pdf_raw_text, pdf_text, insurer_name, tp_context):
     """
     Process and enrich the extracted response JSON with:
       - Region lookup
@@ -375,11 +426,16 @@ def process_response_data(result, pdf_text, insurer_name, tp_context):
     if insurer_name == "GO DIGIT" and isinstance(policy_no, str) and "/" in policy_no:
         policy_no = policy_no.split("/")[0].strip()
         r1["response"]["data"]["policyNo"] = policy_no
+
+    if insurer_name == "HDFC" and isinstance(policy_no, str):
+        policy_no = policy_no.replace(" ","").strip()
+        r1["response"]["data"]["policyNo"] = policy_no
+    
     policy_category = r1["response"]["data"].get("productCategory", "").upper()
     ALLOWED_TP_CATEGORIES = {
-        "PRIVATE 1 YEAR OD",
-        "PRIVATE 1 YEAR OD 3 YEAR TP",
-        "PRIVATE 1 YEAR OD 5 YEAR TP",
+        "PRIVATE-1 YEAR OD",
+        "PRIVATE - 1 YEAR OD AND 3 YEAR TP",
+        "PRIVATE - 1 YEAR OD AND 5 YEAR TP",
     }
     if policy_category not in ALLOWED_TP_CATEGORIES:
         # Customer rule: TP details must be blank
@@ -405,16 +461,17 @@ def process_response_data(result, pdf_text, insurer_name, tp_context):
     r1['response']['data'] = append_year_to_policy_no(r1['response']['data'])
 
     gstin = r1['response']['data'].get('customerGstin', '')
-    gstin = validate_gstin(gstin)
-    gstin = filter_customer_gstin(gstin, pdf_text)
-    r1['response']['data']['gstin'] = gstin
     pan = r1['response']['data'].get('customerpanNo', '')
+    gstin = validate_gstin(gstin)
+    gstin,pan = filter_customer_gstin(gstin, pan, pdf_text)
+    r1['response']['data']['gstin'] = gstin
     r1['response']['data']['panNo'] = pan
     engine = r1['response']['data'].get('engineNo')
     chassis = r1['response']['data'].get('chassisNo')
     vehicle = r1['response']['data'].get('vehicleNo')
     yom = r1['response']['data'].get('yom')
-    engine, chassis, vehicle, status1, status2 = validate_and_fix(engine, chassis, vehicle, yom)
+    #engine, chassis, vehicle, status1, status2 = validate_and_fix(engine, chassis, insurer_name, pdf_raw_text, policy_category, vehicle, yom)
+    engine, chassis, vehicle, status1, status2 = validate_and_fix(engine, chassis, insurer_name, pdf_raw_text, pdf_byte, policy_category, vehicle, yom)
     r1['response']['data']['engineNo'] = engine
     r1['response']['data']['chassisNo'] = chassis
     r1['response']['data']['vehicleNo'] = vehicle

@@ -37,12 +37,74 @@ def merge_model_into_full(full_json, model_json):
             full_json[key]=value
     return full_json
 
+def map_keys(target_json, source_json, key_mapping):
+    """
+    Maps values from source_json to target_json using key_mapping.
+    
+    Args:
+        target_json: The JSON to be updated (r1)
+        source_json: The JSON to get values from (result)
+        key_mapping: Dict with format {source_key: target_key}
+    """
+    for source_key, target_key in key_mapping.items():
+        if source_key in source_json:
+            target_json[target_key] = source_json[source_key]
+    
+    return target_json
+
+
+def map_business_lock_at(r1, insurer_name):
+    """
+    Maps PolicyIssuingCity or PolicyServicingCity to BusinessLockAt based on company name.
+    
+    Args:
+        r1: The JSON dict with data
+        insurer_name: Company name from the LLM result
+    """
+    keyword_map = {
+        "manipal": "PolicyServicingCity",
+        "iffco": "PolicyServicingCity",
+        "aditya": "PolicyIssuingCity",
+        "bajaj": "PolicyIssuingCity",
+        "care": "PolicyIssuingCity",
+        "hdfc": "PolicyIssuingCity",
+        "icici": "PolicyServicingCity",
+        "liberty": "PolicyServicingCity",
+        "niva": "PolicyServicingCity",
+        "reliance": "PolicyIssuingCity",
+        "star": "PolicyIssuingCity",
+        "royal": "PolicyIssuingCity"
+    }
+    
+    insurer_lower = insurer_name.lower()
+    
+    # Get the source key based on company
+    source_key = keyword_map.get(insurer_lower)
+    
+    if source_key and source_key in r1['data']:
+        r1['data']['BusinessLockAt'] = r1['data'][source_key]
+    
+    return r1
 
 def process_response_data(result, pdf_text, insurer_name):
 
     data1 = get_base_json()  
     #print("data (fresh from S3):", data1)
     r1 = merge_model_into_full(copy.deepcopy(data1), result)
+    key_mapping = {
+        'ClientAddress1': 'Address1',  # result has 'client_address', r1 needs 'address'
+        'ClientAddress2': 'Address2',
+        'ClientAddress3':'Address3',
+        'ClientCity':'City',
+        'Clientpincode':'pincode',
+        'ClientEmail':'Email',
+        'ClientMobile':'Mobile',
+        'PolicyExpiryDate':'ExpiryDate',
+        'PolicyInceptionDate':'InceptionDate'
+    }
+    
+    r1['data'] = map_keys(r1['data'], result['data'], key_mapping)
+    r1 = map_business_lock_at(r1, insurer_name)
     plan_name=r1['data'].get('PlanName')
     product_name=r1['data'].get('ProductName')
     insured_count = len(r1.get('data', {}).get('InsuredDetails', []))
@@ -54,9 +116,9 @@ def process_response_data(result, pdf_text, insurer_name):
         
         # Extract sum assured values
         sum_values = [
-            int(member.get("Insuredsumassured", 0))
+            int(member.get("InsuredSumInsured", 0))
             for member in r1['data'].get("InsuredDetails", [])
-            if member.get("Insuredsumassured")
+            if member.get("InsuredSumInsured")
         ]
 
         if sum_values:
@@ -83,7 +145,7 @@ def process_response_data(result, pdf_text, insurer_name):
         r1['category'] = policy_details.get('Category', r1.get('category'))
     else:
         print("No matching policy found")
-            
+    insurer_lower = insurer_name.lower()        
     # Normalize insurance company name using Excel master
     SELF_RELATION_MAP = {
     "care": "MEMBER",
@@ -93,7 +155,14 @@ def process_response_data(result, pdf_text, insurer_name):
 
     for insured in r1.get("InsuredDetails", []):
         if insured.get("InsuredRelation", "").lower().strip() == "self":
-            insured["InsuredRelation"] = SELF_RELATION_MAP.get(insurer_name,"SELF")
+            insured["InsuredRelation"] = SELF_RELATION_MAP.get(insurer_lower,"SELF")
+    chq = r1['data'].get("ChqMode", "")
+    if chq:
+        chq = str(chq).upper()
+    if insurer_lower =="care" and chq == "IPG":
+        r1['data']['ChqMode']="ONLINE"
+    if insurer_lower =="manipal" and chq == "DIRECTDEBIT":
+        r1['data']['ChqMode']="ONLINE"
     mapped = map_company_name(insurer_name)
     r1['company'] = mapped
     r1['data']['InsCompany'] = mapped
@@ -118,7 +187,7 @@ def process_response_data(result, pdf_text, insurer_name):
         if v not in [None, "", " ", "null", "na", "n/a", "NA", "N/A"]
     )
     r1_clean['count'] = filled_fields
-    key = ["Insuredsumassured", "InsuredSumAssuredtype","PlanName","ProductName"]
+    key = ["PolicyIssuingCity","PolicyServicingCity","PolicyPlaceofSupply","InsuredSumInsured", "InsuredSumAssuredtype","PlanName","ProductName","ClientAddress1","ClientAddress2","ClientAddress3","ClientCity","Clientpincode","ClientEmail","ClientMobile","PolicyExpiryDate","PolicyInceptionDate"]
     remove_keys_recursive(r1_clean, key)
     print(f"Filled data fields")
 

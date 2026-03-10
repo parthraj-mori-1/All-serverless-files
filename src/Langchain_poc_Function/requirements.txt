@@ -2,6 +2,7 @@ PyMuPDF==1.26.0
 openpyxl
 pandas
 ujson
+json-repair
 pytz
 langchain_aws
 numpy==1.26.4 

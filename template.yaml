@@ -36,6 +36,13 @@ Resources:
                 - "cognito-idp:InitiateAuth"
               Resource:
                 - "*"
+        - Statement:
+            - Sid: "Assumerole"
+              Effect: Allow
+              Action:
+                - sts:AssumeRole
+              Resource: 
+                - arn:aws:iam::540757658793:role/landmark-gemma        
 
 
   HealthRequestFunction:

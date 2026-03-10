@@ -66,8 +66,8 @@ def lambda_handler(event, context):
 
     print("Detected company:", company)
     print("policy pages:", pages_required)
-    businesscity = get_city_context(pdf_text,company)
-    print(businesscity)
+    # businesscity = get_city_context(pdf_text,company)
+    # print(businesscity)
     # valid_pages = get_valid_pages(pages_required, pdf_document)
     # required_text = extract_text_without_footer(pdf_document, valid_pages)
 
@@ -92,7 +92,6 @@ def lambda_handler(event, context):
     DOCUMENT METADATA
     ================
     Company: {company}
-    BusinessAddress: {businesscity}
     ================
 
     """

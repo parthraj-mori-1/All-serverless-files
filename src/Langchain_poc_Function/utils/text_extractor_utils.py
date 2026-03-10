@@ -207,6 +207,7 @@ TP_KEYWORD_MAP = {
     ],
     "go digit": [
         "basic third-party liability ",
+        "basic third-party liability",
         "third party liability premium",
         "third party basic"
     ],
@@ -239,16 +240,22 @@ TP_KEYWORD_MAP = {
         "basic third party liability"
     ],
     "united": [
-        "basic-tp",
-        "basic tp",
+        "b. basic - tp",
+        "b. basic tp",
         "trailer tp"
     ],
         "default": [
         "basic third party liability",
         "third party liability",
         "basic tp premium",
+        "b-liability",
+        "basic - tp",
+        "premium for tppd",
+        "basic liability (tppd 1)",
+        "liability - section ii",
+        "section ii - liability"
         "basic tp",
-        "basic-tp"
+        "third party premium"
     ]
     
 
@@ -319,7 +326,7 @@ def get_third_party_context(pdf_text, company_name):
                 print(f"        [EXTENDED CONTEXT] Taking {end - start} lines (keyword: {[k for k in extended_keywords if k in normalized_line]})")
             else:
                 # Default: take only 1 line after
-                end = min(len(lines), i + 2)  # current + 1 more
+                end = min(len(lines), i + 3)  # current + 1 more
             
             window = lines[start:end]
 
