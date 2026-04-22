@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  SAM Template for landmarkPOC
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Handler: main.lambda_handler
+    Architectures:
+      - x86_64  
+
+Resources:
+  LangchainpocFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Langchain_poc_Function/  # Replace with your code location
+      Timeout: 380
+      MemorySize: 2048
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowCredentials: false
+          AllowHeaders:
+            - "*"
+          AllowMethods:
+            - "*"
+          AllowOrigins:
+            - "*"
+          MaxAge: 86400
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /process
+            Method: post
+            RestApiId: !Ref LandmarkApi
+      Policies:
+        - Statement:
+            - Sid: "BedrockScopedAccess"
+              Effect: "Allow"
+              Action: 
+                - "bedrock:InvokeModel"
+                - "s3:GetObject"
+                - "s3:PutObject"
+              Resource:
+                - "arn:aws:bedrock:*::foundation-model/*"
+                - "arn:aws:s3:::smart-policy-bucket/*"
+        - Statement:
+            - Sid: "CognitoAccess"
+              Effect: "Allow"
+              Action: 
+                - "cognito-idp:AdminSetUserPassword"
+                - "cognito-idp:InitiateAuth"
+              Resource:
+                - "*"
+        - Statement:
+            - Sid: "Assumerole"
+              Effect: Allow
+              Action:
+                - sts:AssumeRole
+              Resource: 
+                - arn:aws:iam::540757658793:role/landmark-gemma        
+
+  LandmarkApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: "'POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+
+Outputs:
+  LangchainpocFunctionUrl:
+    Description: "Function URL for Langchain POC Function"
+    Value: !GetAtt LangchainpocFunctionUrl.FunctionUrl
+  
+  LandmarkApiUrl:
+    Description: "API Gateway endpoint URL for Prod stage"
+    Value: !Sub "https://${LandmarkApi}.execute-api.${AWS::Region}.amazonaws.com/prod/process"
+
+

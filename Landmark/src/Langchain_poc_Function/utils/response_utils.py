@@ -16,7 +16,7 @@ def clean_customer_name(name):
 
 def get_base_json():
     response = s3_client.get_object(
-        Bucket='landmark-policy-data',
+        Bucket='smart-policy-bucket',
         Key='json_format1.json'
     )
     return json.loads(response['Body'].read().decode('utf-8'))

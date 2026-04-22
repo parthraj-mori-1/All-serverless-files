@@ -7,11 +7,29 @@ from langchain_aws.chat_models import ChatBedrock
 import json
 import pytz
 from utils.response_utils import process_response_data
-from utils.auth_utils import *
 from utils.text_extractor_utils import *
 from utils.pdfextractor import *
 from utils.tracker import *
 import re
+
+def get_request_body(event):
+    """
+    Extract request body from different AWS Lambda event formats:
+    - API Gateway (REST API)
+    - API Gateway (HTTP API) 
+    - Function URL
+    - Direct invocation
+    """
+    body_content = event.get('body', '')
+    
+    # Handle base64 encoding (common in API Gateway)
+    if event.get('isBase64Encoded', False) and body_content:
+        try:
+            body_content = base64.b64decode(body_content).decode('utf-8')
+        except Exception:
+            pass  # If decode fails, use original content
+    
+    return body_content
 
 # Initialize AWS clients
 s3_client = boto3.client("s3")
@@ -25,10 +43,10 @@ llm = ChatBedrock(
     model_kwargs={"max_tokens": 8000}
 )
 ist = pytz.timezone('Asia/Kolkata')
-TRACKING_BUCKET = 'landmark-policy-data'
+TRACKING_BUCKET = 'smart-policy-bucket'
 TRACKING_FILE_KEY = 'tracking/vehicle_processing_records.xlsx'
 # Load from S3
-response = s3_client.get_object(Bucket='landmark-policy-data', Key='json_format.json')
+response = s3_client.get_object(Bucket='smart-policy-bucket', Key='json_format.json')
 json_data = response['Body'].read().decode('utf-8')
 data = json.loads(json_data)
 data_json_str = json.dumps(data)
@@ -36,34 +54,56 @@ data_json_str = json.dumps(data)
 
 
 def lambda_handler(event, context):
+    if event.get('requestContext', {}).get('http', {}).get('method') == 'OPTIONS':
+        return {
+            'statusCode': 200,
+            'headers': {
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Allow-Methods': 'POST, OPTIONS',
+                'Access-Control-Allow-Headers': 'content-type',
+            },
+            'body': ''
+        }
+
     print("***********Process Initiated**********")
+    print("Event received:", json.dumps(event, default=str))
+    
     process_start = datetime.now(ist)
     policy_number = None
     company = None
     input_tokens = 0
     output_tokens = 0
-    # Authentication
-    if 'headers' not in event or 'Authorization' not in event['headers']:
-        return {
-            'statusCode': 401,
-            'body': 'Unauthorized Missing Credentials'
-        }
 
-    auth_header = event['headers']['Authorization']
-    success, message = authenticate_user(auth_header)
-
-    if not success:
-        return {
-            "statusCode": 401,
-            "body": json.dumps({"error": message})
-        }
-
-    if 'body' not in event:
+    # Handle both API Gateway and Function URL formats
+    body_content = get_request_body(event)
+    
+    if not body_content:
         return {
             'statusCode': 400,
-            'body': json.dumps({'error': 'Missing PDF content'})
+            'headers': {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Headers': '*',
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Allow-Methods': '*'
+            },
+            'body': json.dumps({'error': 'Missing PDF content in body'})
         }
-    file_content = base64.b64decode(event['body'])
+    
+    try:
+        # Try to decode as base64 (PDF content)
+        file_content = base64.b64decode(body_content)
+    except Exception as e:
+        return {
+            'statusCode': 400,
+            'headers': {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Headers': '*',
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Allow-Methods': '*'
+            },
+            'body': json.dumps({'error': f'Invalid base64 content: {str(e)}'})
+        }
+           
     
     # Hybrid PDF text extraction approach for maximum accuracy across various PDF formats 
     pdf_document = fitz.open(stream=file_content, filetype="pdf")

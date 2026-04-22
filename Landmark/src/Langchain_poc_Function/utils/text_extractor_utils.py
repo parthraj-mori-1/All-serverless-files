@@ -8,7 +8,7 @@ import pandas as pd
 
 s3_client = boto3.client("s3")
 
-excel_page = s3_client.get_object(Bucket='landmark-policy-data', Key='Page Required.xlsx')
+excel_page = s3_client.get_object(Bucket='smart-policy-bucket', Key='Page Required.xlsx')
 excel_page_tf = BytesIO(excel_page['Body'].read())
 df_tf_page = pd.read_excel(excel_page_tf, sheet_name='Sheet1').fillna("")
 df_tf_page['company'] = df_tf_page['In Comp'].str.strip().str.upper()

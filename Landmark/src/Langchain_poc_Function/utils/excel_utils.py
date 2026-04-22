@@ -8,21 +8,21 @@ import os
 
 s3_client = boto3.client("s3")
 
-excel_response_tf = s3_client.get_object(Bucket='landmark-policy-data', Key='TP Amount.xlsx')
+excel_response_tf = s3_client.get_object(Bucket='smart-policy-bucket', Key='TP Amount.xlsx')
 excel_file_tf = BytesIO(excel_response_tf['Body'].read())
 df_tf_premium = pd.read_excel(excel_file_tf, sheet_name='Petrol-Diesel-CNG').fillna("")
 df_tp_premium = pd.read_excel(excel_file_tf, sheet_name='Electric').fillna("")
 df_od_policy = pd.read_excel(excel_file_tf, sheet_name='keyword to product & category').fillna("")
 
-excel_response_city = s3_client.get_object(Bucket='landmark-policy-data', Key='City Region Mapping 1.xlsx')
+excel_response_city = s3_client.get_object(Bucket='smart-policy-bucket', Key='City Region Mapping 1.xlsx')
 excel_file_city = BytesIO(excel_response_city['Body'].read())
 df_city_region = pd.read_excel(excel_file_city)
 
-excel_response_ins = s3_client.get_object(Bucket='landmark-policy-data', Key='Ins co master.xlsx')
+excel_response_ins = s3_client.get_object(Bucket='smart-policy-bucket', Key='Ins co master.xlsx')
 excel_file_ins = BytesIO(excel_response_ins['Body'].read())
 df_ins= pd.read_excel(excel_file_ins, sheet_name='Sheet1')
 
-excel_response_make = s3_client.get_object(Bucket='landmark-policy-data', Key='MakeMaster.xlsx')
+excel_response_make = s3_client.get_object(Bucket='smart-policy-bucket', Key='MakeMaster.xlsx')
 excel_file_make = BytesIO(excel_response_make['Body'].read())
 df_make= pd.read_excel(excel_file_make, sheet_name='Sheet1')
 

@@ -1,9 +1,11 @@
 version = 0.1
 [default.deploy.parameters]
-stack_name = "landmarckpoc"
+stack_name = "SmartPolicy"
 resolve_s3 = true
-s3_prefix = "landmarckpoc"
-region = "ap-south-1"
+s3_prefix = "SmartPolicy"
 confirm_changeset = true
 capabilities = "CAPABILITY_IAM"
 image_repositories = []
+
+[default.global.parameters]
+region = "ap-south-1"
